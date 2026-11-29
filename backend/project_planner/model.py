@@ -80,7 +80,7 @@ class StateEnvelope(Model):
 
 class FixtureInput(Model):
     kind: Literal["fixture"]
-    fixture: Literal["web-release"]
+    fixture: Literal["web-release", "sprint-clean"]
 
 
 class StructuredInput(Model):

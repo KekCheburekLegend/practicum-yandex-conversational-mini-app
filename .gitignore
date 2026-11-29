@@ -84,7 +84,7 @@ dump.rdb
 appendonly.aof
 
 .env
-backend/.env
+.env
 .env.*
 !.env.example
 *.pem
@@ -104,3 +104,6 @@ Thumbs.db
 *.tgz
 .tmp/
 temp/
+
+artifacts/
+/backend/artifacts/
