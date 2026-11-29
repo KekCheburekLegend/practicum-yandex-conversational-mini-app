@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import POSTGRES_URL
 from core.database import Base
-# from models import tables
+from models import tables
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

@@ -1,4 +1,4 @@
-import config
+from core import config
 from collections.abc import AsyncGenerator
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.ext.asyncio import (
