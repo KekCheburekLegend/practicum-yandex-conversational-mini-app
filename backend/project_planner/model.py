@@ -3,7 +3,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-APP_ID = "project-planner"
+APP_ID = "project_planner"
 APP_VERSION = "1.0.0"
 STATE_SCHEMA_VERSION = "1.0"
 MAX_TASKS = 80
@@ -70,7 +70,7 @@ class Plan(Model):
 
 class StateEnvelope(Model):
     session_id: str
-    app_id: Literal["project-planner"] = APP_ID
+    app_id: Literal["project_planner"] = APP_ID
     app_version: str = APP_VERSION
     state_schema_version: Literal["1.0"] = STATE_SCHEMA_VERSION
     state_version: Version
