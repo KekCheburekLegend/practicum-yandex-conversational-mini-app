@@ -255,42 +255,43 @@ class PlanAssessment:
             for dep in self.plan.dependencies
         ]
 
-    def handoff(state: StateEnvelope, conversation_id: str) -> dict:
-        plan = state.payload
 
-        assessment = PlanAssessment(plan)
-        tasks_out = [
-            {
-                **item.task.model_dump(mode="json"),
-                "start_day": item.start_day,
-                "end_day": item.end_day,
-                "slack_days": item.slack_days,
-                "is_critical": item.is_critical,
-                "has_conflict": item.has_conflict,
-            }
-            for item in assessment.scheduled
-        ]
-        return {
-            "app_id": state.app_id,
-            "session_id": state.session_id,
-            "conversation_id": conversation_id,
-            "state_version": state.state_version,
-            "result": {
-                "title": plan.title,
-                "target_deadline_day": plan.target_deadline_day,
-                "total_duration_days": assessment.total_duration_days,
-                "critical_path": assessment.critical_path,
-                "tasks": tasks_out,
-                "dependencies": assessment.edges,
-                "conflicts": [
-                    {
-                        "id": c.id,
-                        "type": c.type,
-                        "severity": c.severity,
-                        "task_ids": c.task_ids,
-                        "message": c.message,
-                    }
-                    for c in assessment.conflicts
-                ],
-            },
+def handoff(state: StateEnvelope, conversation_id: str) -> dict:
+    plan = state.payload
+
+    assessment = PlanAssessment(plan)
+    tasks_out = [
+        {
+            **item.task.model_dump(mode="json"),
+            "start_day": item.start_day,
+            "end_day": item.end_day,
+            "slack_days": item.slack_days,
+            "is_critical": item.is_critical,
+            "has_conflict": item.has_conflict,
         }
+        for item in assessment.scheduled
+    ]
+    return {
+        "app_id": state.app_id,
+        "session_id": state.session_id,
+        "conversation_id": conversation_id,
+        "state_version": state.state_version,
+        "result": {
+            "title": plan.title,
+            "target_deadline_day": plan.target_deadline_day,
+            "total_duration_days": assessment.total_duration_days,
+            "critical_path": assessment.critical_path,
+            "tasks": tasks_out,
+            "dependencies": assessment.edges,
+            "conflicts": [
+                {
+                    "id": c.id,
+                    "type": c.type,
+                    "severity": c.severity,
+                    "task_ids": c.task_ids,
+                    "message": c.message,
+                }
+                for c in assessment.conflicts
+            ],
+        },
+    }
