@@ -1,7 +1,7 @@
 from typing import Literal
 
-from model import StateEnvelope
-from planner import PlanAssessment, ScheduledTask
+from project_planner.model import StateEnvelope
+from project_planner.planner import PlanAssessment, ScheduledTask
 
 PlanFilter = Literal["Все", "Критический путь", "С конфликтами"]
 FILTER_OPTIONS = ["Все", "Критический путь", "С конфликтами"]

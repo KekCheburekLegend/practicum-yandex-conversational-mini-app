@@ -2,7 +2,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Literal
 
-from model import (AddDependency, BulkShiftDurations,
+from project_planner.model import (AddDependency, BulkShiftDurations,
                    DeleteTask, Dependency,
                    Operation, Plan,
                    RemoveDependency, SetDeadline,
