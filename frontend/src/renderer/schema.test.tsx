@@ -8,6 +8,24 @@ const valid = demoSchema('research', 'Research Board');
 const render = (schema: unknown) => renderToStaticMarkup(<SchemaRenderer schema={schema} onAction={() => { throw new Error('Action during rendering'); }} />);
 
 describe('Schema Renderer', () => {
+  it('rejects duplicate field names through card containers with an actionable path', () => {
+    const field = { component_type: 'filter', props: { label: 'Статус', action: 'status', options: ['А'] } };
+    const result = inspectSchema({ ...valid, nodes: [{ component_type: 'form', props: { label: 'Сохранить', action: 'submit' }, nodes: [field,
+      { component_type: 'card', props: { title: 'Поля' }, nodes: [field] },
+    ] }] });
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].path).toBe('/nodes/0/nodes/1/nodes/0/props');
+    expect(result.errors[0].message).toContain('status');
+  });
+  it('allows the same field name in separate nested forms', () => {
+    const field = { component_type: 'filter', props: { label: 'Статус', action: 'status', options: ['А'] } };
+    expect(inspectSchema({ ...valid, nodes: [{ component_type: 'form', props: { label: 'Сохранить', action: 'submit' }, nodes: [field,
+      { component_type: 'form', props: { label: 'Вложенная', action: 'nested' }, nodes: [field] },
+    ] }] }).valid).toBe(true);
+  });
+  it('rejects an invalid explicit field name', () => {
+    expect(inspectSchema({ ...valid, nodes: [{ component_type: 'filter', props: { label: 'Статус', action: 'status', name: '', options: ['А'] } }] }).valid).toBe(false);
+  });
   it('validates and renders all eight primitives including nested containers', () => {
     expect(inspectSchema(valid)).toEqual({ valid: true, errors: [] });
     const html = render(valid);

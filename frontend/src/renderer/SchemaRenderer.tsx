@@ -13,7 +13,7 @@ function Filter({ node, emit }: PrimitiveProps) {
   if (node.component_type !== 'filter') return null;
   return <label className={styles.field}>
     {node.props.label}<select defaultValue="" onChange={event => {
-      setField?.(node.props.action, event.target.value);
+      setField?.(node.props.name ?? node.props.action, event.target.value);
       emit(node.props.action, { value: event.target.value });
     }}>
       <option value="" disabled>Выберите значение</option>{node.props.options.map((option, i) => <option key={i}>{option}</option>)}
