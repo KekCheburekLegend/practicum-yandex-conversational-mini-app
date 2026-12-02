@@ -13,6 +13,7 @@ class Base(DeclarativeBase):
 app_engine: AsyncEngine = create_async_engine(
     config.POSTGRES_URL,
     echo=True,
+    hide_parameters=True,
     pool_pre_ping=True,
     pool_size=10,
     max_overflow=10,
@@ -28,6 +29,7 @@ app_engine: AsyncEngine = create_async_engine(
 heavy_engine: AsyncEngine = create_async_engine(
     config.POSTGRES_URL,
     echo=True,
+    hide_parameters=True,
     pool_pre_ping=True,
     pool_size=3,
     max_overflow=2,

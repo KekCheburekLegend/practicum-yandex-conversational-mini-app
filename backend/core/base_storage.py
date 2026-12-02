@@ -39,6 +39,8 @@ class BaseAppStore:
             initial_payload: dict[str, Any],
             title: str | None = None,
             dataset_id: str | None = None,
+            *,
+            ui_schema: dict[str, Any] | None = None,
     ) -> tuple[AppSession, StateVersion]:
         c_res = await self.db.execute(select(Conversation).where(Conversation.id == conversation_id))
         if c_res.scalar_one_or_none() is None:
@@ -62,7 +64,7 @@ class BaseAppStore:
             app_session_id=session_row.id,
             state_version=1,
             action_name="init",
-            ui_schema=self.build_ui(initial_payload),
+            ui_schema=ui_schema if ui_schema is not None else self.build_ui(initial_payload),
             payload=initial_payload,
         )
         self.db.add(state_row)
@@ -99,6 +101,7 @@ class BaseAppStore:
             select(AppSession)
             .where(AppSession.id == session_id, AppSession.app_id == self.app_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         session_row = s_res.scalar_one_or_none()
         if session_row is None:
@@ -121,6 +124,8 @@ class BaseAppStore:
             action_name: str,
             operation_dump: dict[str, Any],
             compute_next_payload: Callable[[dict[str, Any]], dict[str, Any]],
+            *,
+            build_ui: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> tuple[AppSession, StateVersion, dict[str, Any] | None]:
         session_row, current_state = await self._load_locked_current(session_id)
 
@@ -135,7 +140,7 @@ class BaseAppStore:
                 app_session_id=session_id,
                 state_version=new_ver,
                 action_name=action_name,
-                ui_schema=self.build_ui(next_payload),
+                ui_schema=(build_ui or self.build_ui)(next_payload),
                 payload=next_payload,
             )
             session_row.current_version = new_ver
