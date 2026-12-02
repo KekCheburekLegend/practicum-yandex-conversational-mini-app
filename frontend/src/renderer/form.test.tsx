@@ -50,4 +50,11 @@ describe('form payload', () => {
     render(schema([form('submit', []), filter('status')]));
     choose(0, 'Б'); expectAction('status', { value: 'Б' }); submit(); expectAction('submit', {});
   });
+  it('submits independently named fields sharing an action', () => {
+    const namedFilter = (name: string): Node => ({ component_type: 'filter', props: { label: name, name, action: 'change', options: ['А', 'Б'] } });
+    render(schema([form('submit', [namedFilter('status'), namedFilter('source')])]));
+    choose(0, 'А'); choose(1, 'Б');
+    expectAction('change', { value: 'Б' });
+    submit(); expectAction('submit', { status: 'А', source: 'Б' });
+  });
 });
