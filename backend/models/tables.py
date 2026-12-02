@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import (Boolean, DateTime,
                         Float, ForeignKey,
-                        Integer, JSON,
+                        Integer, JSON, LargeBinary,
                         String, Text,
                         UniqueConstraint, func)
 
@@ -40,7 +40,7 @@ class Conversation(Base):
 
 
 class Dataset(Base):
-    """Метаданные и ссылка на неизменяемый файл в RustFS (S3)."""
+    """Метаданные и содержимое неизменяемого файла."""
     __tablename__ = "datasets"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -52,6 +52,7 @@ class Dataset(Base):
 
     s3_bucket: Mapped[str | None] = mapped_column(String(128), nullable=True)
     s3_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    original_bytes: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
     parsed_dataset: Mapped[dict] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

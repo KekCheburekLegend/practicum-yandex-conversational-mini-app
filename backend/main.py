@@ -21,12 +21,11 @@ from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
 from core.security import CurrentUserDep, verify_conversation_access
+from explorer.app import router as explorer_router
 from models.tables import Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
 from router.neural import OnnxE5Router, RouterDep
-
-# написать импорты для других мини-приложений
 
 ONNX_DIR = Path(os.getenv("ONNX_ARTIFACT_DIR", str(BASE_DIR / "artifacts" / "e5_small_onnx_int8")))
 
@@ -179,6 +178,7 @@ async def get_inspect_trace(
 
 app.include_router(auth_router)
 app.include_router(planner_router)
+app.include_router(explorer_router)
 
 
 @app.exception_handler(StoreNotFound)

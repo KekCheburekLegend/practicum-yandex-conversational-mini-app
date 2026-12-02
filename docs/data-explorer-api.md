@@ -9,19 +9,28 @@
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements-dev.txt
-python -m uvicorn explorer.app:app --host 127.0.0.1 --port 8000
+python -m pip install -r backend/requirements.txt
+Copy-Item .env.example .env
+docker compose up -d --wait postgres
+python -m alembic -c backend/alembic.ini upgrade head
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Документация API доступна на `http://127.0.0.1:8000/docs`. Тесты: `python -m pytest -q`. Переменная `EXPLORER_DB` задаёт путь к файлу SQLite; по умолчанию используется `explorer.db` в текущей директории. Папка для файла БД должна существовать.
+Если `.env` уже настроен, используйте его. В Swagger на `http://127.0.0.1:8000/docs` есть группа **Data Explorer**. Общему серверу нужны артефакты ONNX-маршрутизатора. При первом запуске сервер загружает их из `HF_ROUTER_REPO`, если они отсутствуют в `ONNX_ARTIFACT_DIR`.
+
+Для интеграционных тестов направьте `POSTGRES_*` в отдельную тестовую базу, примените миграции, установите `requirements-dev.txt` и выполните `$env:EXPLORER_INTEGRATION_TESTS = '1'`, затем `python -m pytest -q`. Тесты используют общий FastAPI и PostgreSQL, а предсказание ONNX заменяют фиксированным результатом.
 
 ## Загрузка и форматы
 
-`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса, а не multipart-форму. Пример с учебной фикстурой:
+`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса. Для доступа войдите или получите гостевую cookie. Передайте `conversation_id` из ответа `/api/v1/chat/route`, чтобы открыть приложение в существующем диалоге. Без него сервер создаёт новый диалог для текущего пользователя.
 
 ```powershell
-curl.exe -X POST "http://127.0.0.1:8000/api/data-explorer/sessions?filename=sales.csv" --data-binary "@fixtures/data-explorer/sales.csv" -H "Content-Type: application/octet-stream"
+$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/auth/guest" -WebSession $session
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/sessions?filename=sales.csv" -InFile "fixtures/data-explorer/sales.csv" -ContentType "application/octet-stream" -WebSession $session
 ```
+
+Для демонстрации отправьте POST с `fixture=sales.csv` или `fixture=sales.json` и пустым телом.
 
 - UTF-8, необязательный BOM; CSV с запятой и заголовками или JSON-массив объектов с одинаковыми полями.
 - Не более 1 000 000 байт, 5000 строк и 50 колонок; имена от 1 до 100 символов без пробелов по краям, значения строк до 10 000 символов. Вложенные значения и повторные имена отклоняются.
@@ -55,7 +64,7 @@ curl.exe -X POST "http://127.0.0.1:8000/api/data-explorer/sessions?filename=sale
 
 ## Границы интеграции
 
-- Ветка содержит локальный SQLite-адаптер, чтобы проверять сохранение, восстановление и конфликты до готовности общей БД. Он **не** заменяет PostgreSQL, SQLAlchemy и миграции из отдельных задач команды.
+- Исходные байты и разобранные данные хранятся в общей таблице PostgreSQL `datasets`, сессии и версии — в `app_sessions` и `state_versions`. Старые локальные SQLite-файлы не импортируются автоматически.
 - `ui_schema` следует предварительному контракту с `schema_version`, `app_id`, `nodes` и шестью разрешёнными компонентами; его модель Pydantic проверяет типы и поля. Общая JSON Schema/Ajv-схема renderer ещё не утверждена, совместимость с ней предстоит проверить при интеграции.
-- Handoff возвращает данные через API; запись в историю Chat Shell и общий Runtime по issue #22 ещё не подключены. Отсутствуют аутентификация, изоляция пользователей, политика хранения и защита от злоупотреблений: этот локальный сервер не предназначен для публичного развёртывания.
+- Handoff возвращает данные через API. Запись результата в историю Chat Shell относится к общему Runtime по issue #22. Все ручки проверяют текущего пользователя и доступ к диалогу.
 - Выгрузка исходного файла, экспорт и массовые изменения не реализованы. После изменения версии алгоритма или формата состояния необходима явная миграция: модуль откажет в изменении старой сессии, но сохранённые версии остаются доступны для чтения.

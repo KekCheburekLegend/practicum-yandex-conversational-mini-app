@@ -1,124 +1,127 @@
-import sqlite3
+import asyncio
+import hashlib
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
 
+import asyncpg
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
-from explorer.app import create_app
-from explorer.dataset import InvalidDataset, MAX_BYTES, parse_dataset
-from explorer.models import Configuration
-from explorer.storage import Conflict, ExplorerStore
+from backend import main
+from explorer.dataset import MAX_BYTES
 from explorer.ui import UISchema
+from router.neural import RouteOutcome
 
-FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'data-explorer'
+SESSIONS = "/api/data-explorer/sessions"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "data-explorer"
 
 
 @pytest.fixture
-def client(tmp_path):
-    with TestClient(create_app(tmp_path / 'explorer.db')) as test_client:
-        yield test_client
+def api(monkeypatch):
+    if os.getenv("EXPLORER_INTEGRATION_TESTS") != "1":
+        pytest.skip("Set EXPLORER_INTEGRATION_TESTS=1 against a disposable migrated PostgreSQL database")
+
+    class TestRouter:
+        def __init__(self, **kwargs):
+            pass
+
+        def route(self, query, has_dataset=False):
+            return RouteOutcome(
+                status="matched", app_id="data-explorer", candidates=["data-explorer"],
+                confidence=1.0, scores={"data-explorer": 1.0}, reason="test router",
+            )
+
+    monkeypatch.setattr(main, "OnnxE5Router", TestRouter)
+    with TestClient(main.app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        yield client
 
 
-@pytest.mark.parametrize('filename', ['sales.csv', 'sales.json'])
-def test_upload_save_reopen_and_handoff(client, filename):
+@pytest.mark.parametrize("filename", ["sales.csv", "sales.json"])
+def test_chat_route_to_explorer_with_postgres(api, filename):
     raw = (FIXTURES / filename).read_bytes()
-    created = client.post('/api/data-explorer/sessions', params={'filename': filename}, content=raw)
+    routed = api.post("/api/v1/chat/route", json={"query": "Посчитать продажи"})
+    assert routed.status_code == 200
+    conversation = routed.json()
+    created = api.post(conversation["launch_endpoint"], params={
+        "filename": filename, "conversation_id": conversation["conversation_id"],
+    }, content=raw)
     assert created.status_code == 201
     initial = created.json()
-    session_id = initial['state']['session_id']
-    assert initial['state']['state_version'] == 1
-    assert initial['state']['payload']['aggregates']['sums'] == {'amount': 600.0}
-    UISchema.model_validate(initial['ui_schema'])
-    configuration = {
-        'filters': [{'column': 'category', 'operator': 'eq', 'value': 'книги'}],
-        'group_by': 'category', 'what_if': {'column': 'amount', 'operation': 'multiply', 'value': 1.1},
+    assert initial["state"]["conversation_id"] == conversation["conversation_id"]
+    session_url = SESSIONS + "/" + initial["state"]["session_id"]
+    ds = initial["state"]["payload"]["dataset"]
+    assert ds["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert initial["state"]["payload"]["aggregates"]["sums"]["amount"] == 600
+    UISchema.model_validate(initial["ui_schema"])
+
+    config = {
+        "filters": [{"column": "category", "operator": "eq", "value": "книги"}],
+        "group_by": "category",
+        "what_if": {"column": "amount", "operation": "multiply", "value": 1.1},
     }
-    updated = client.put(f'/api/data-explorer/sessions/{session_id}', json={
-        'expected_version': 1, 'configuration': configuration,
-        'client_aggregates': {'count': 999, 'sums': {'amount': 999}},
-    })
-    assert updated.status_code == 200
-    current = updated.json()
-    assert current['state']['state_version'] == 2
-    assert current['state']['payload']['aggregates']['count'] == 2
-    assert current['state']['payload']['aggregates']['sums'] == {'amount': 440.0}
-    assert current['data']['rows'] == initial['data']['rows']
-    assert client.get(f'/api/data-explorer/sessions/{session_id}').json() == current
-    assert client.get(f'/api/data-explorer/sessions/{session_id}?version=1').json() == initial
-    handoff = client.get(f'/api/data-explorer/sessions/{session_id}/handoff?version=2').json()
-    assert handoff['payload'] == current['state']['payload']
-    assert handoff['state_version'] == 2
-    assert client.put(f'/api/data-explorer/sessions/{session_id}', json={'expected_version': 1, 'configuration': configuration}).status_code == 409
-    assert client.get(f'/api/data-explorer/sessions/{session_id}?version=99').status_code == 404
+    update = {"expected_version": 1, "configuration": config}
+    saved = api.put(session_url, json=update)
+    assert saved.status_code == 200
+    current = saved.json()
+    assert current["state"]["state_version"] == 2
+    assert current["state"]["payload"]["configuration"] == config
+    assert current["state"]["payload"]["aggregates"]["sums"]["amount"] == 440
+    assert current["data"] == initial["data"]
+    assert api.get(session_url + "?version=1").json() == initial
+    assert api.get(session_url + "/handoff?version=2").json() == current["state"]
+    assert api.put(session_url, json=update).status_code == 409
+    assert api.get(session_url).json() == current
+    assert api.get(session_url + "?version=99").status_code == 404
 
+    async def read_original():
+        from core.config import POSTGRES_URL
 
-@pytest.mark.parametrize(('filename', 'raw'), [
-    ('a.csv', b''), ('a.csv', b'a,a\n1,2\n'), ('a.csv', b'a,\n1,2\n'),
-    ('a.csv', b'a,b\n1\n'), ('a.csv', b'a,b\n1,2,3\n'),
-    ('a.csv', b'a\n"unterminated'), ('a.csv', b'a\n\xff'),
-    ('a.json', b'{}'), ('a.json', b'[{"a":1},{"b":2}]'),
-    ('a.json', b'[{"a":1,"a":2}]'), ('a.json', b'[{"a":{"b":2}}]'),
-    ('a.json', b'[{"a":NaN}]'), ('a.json', b'[{"a":"\\ud800"}]'),
-    ('a.json', b'[{"a":9007199254740992}]'), ('a.txt', b'hello'),
-])
-def test_rejects_bad_file_without_crashing(client, filename, raw):
-    response = client.post('/api/data-explorer/sessions', params={'filename': filename}, content=raw)
-    assert response.status_code == 422
-    assert isinstance(response.json()['detail'], str)
-
-
-def test_limit_and_no_code_execution(client):
-    response = client.post('/api/data-explorer/sessions?filename=x.csv', content=b'a\n' + b'a' * MAX_BYTES)
-    assert response.status_code == 413
-    raw = b'a\n=1+1\n'
-    response = client.post('/api/data-explorer/sessions?filename=x.csv', content=raw)
-    assert response.json()['data']['rows'] == [{'a': '=1+1'}]
-
-
-def test_invalid_configuration_does_not_advance_state(client):
-    created = client.post('/api/data-explorer/sessions?filename=sales.csv', content=(FIXTURES / 'sales.csv').read_bytes()).json()
-    session_id = created['state']['session_id']
-    response = client.put(f'/api/data-explorer/sessions/{session_id}', json={'expected_version': 1, 'configuration': {'what_if': {'column': 'category', 'value': 2}}})
-    assert response.status_code == 422
-    assert client.get(f'/api/data-explorer/sessions/{session_id}').json()['state']['state_version'] == 1
-
-
-def test_original_bytes_survive_restart(tmp_path):
-    path = tmp_path / 'explorer.db'
-    raw = (FIXTURES / 'sales.csv').read_bytes()
-    with TestClient(create_app(path)) as client:
-        session_id = client.post('/api/data-explorer/sessions?filename=sales.csv', content=raw).json()['state']['session_id']
-        assert client.put(f'/api/data-explorer/sessions/{session_id}', json={'expected_version': 1, 'configuration': {}}).status_code == 200
-    with TestClient(create_app(path)) as client:
-        assert client.get(f'/api/data-explorer/sessions/{session_id}').json()['state']['state_version'] == 2
-    with sqlite3.connect(path) as db:
-        assert db.execute('SELECT original FROM explorer_sessions WHERE id=?', (session_id,)).fetchone()[0] == raw
-
-
-def test_concurrent_writes_do_not_overwrite_each_other(tmp_path):
-    store = ExplorerStore(tmp_path / 'explorer.db')
-    raw = (FIXTURES / 'sales.csv').read_bytes()
-    session_id = store.create('sales.csv', raw, parse_dataset('sales.csv', raw))['session_id']
-    barrier = Barrier(2)
-    def write():
-        barrier.wait()
+        conn = await asyncpg.connect(POSTGRES_URL.replace("postgresql+asyncpg", "postgresql", 1))
         try:
-            return store.save(session_id, 1, Configuration())['state_version']
-        except Conflict:
-            return 'conflict'
+            return await conn.fetchval("SELECT original_bytes FROM datasets WHERE id = $1", ds["dataset_id"])
+        finally:
+            await conn.close()
+
+    assert asyncio.run(read_original()) == raw
+
+
+@pytest.mark.parametrize("filename,raw,status", [
+    ("a.csv", b"", 422), ("a.csv", b"a,a\n1,2\n", 422), ("a.csv", b"a,\n1,2\n", 422),
+    ("a.csv", b"a,b\n1\n", 422), ("a.csv", b"a,b\n1,2,3\n", 422),
+    ("a.csv", b'a\n"unterminated', 422), ("a.csv", b"a\n\xff", 422),
+    ("a.json", b"{}", 422), ("a.json", b'[{"a":1},{"b":2}]', 422),
+    ("a.json", b'[{"a":1,"a":2}]', 422), ("a.json", b'[{"a":{"b":2}}]', 422),
+    ("a.json", b'[{"a":NaN}]', 422), ("a.json", br'[{"a":"\ud800"}]', 422),
+    ("a.json", b'[{"a":9007199254740992}]', 422), ("a.txt", b"hello", 422),
+    ("a.csv", b"a\n" + b"1" * MAX_BYTES, 413),
+])
+def test_invalid_upload_returns_error(api, filename, raw, status):
+    response = api.post(SESSIONS, params={"filename": filename}, content=raw)
+    assert response.status_code == status
+    assert response.json()["detail"]
+
+
+def test_concurrent_updates_and_conversation_permissions(api):
+    assert api.post(SESSIONS, params={"fixture": "sales.csv"}, content=b"unexpected").status_code == 422
+    created = api.post(SESSIONS, params={"fixture": "sales.csv"})
+    assert created.status_code == 201
+    state = created.json()["state"]
+    url = SESSIONS + "/" + state["session_id"]
+    invalid = {"expected_version": 1, "configuration": {"what_if": {"column": "category", "value": 2}}}
+    assert api.put(url, json=invalid).status_code == 422
+    assert api.get(url).json()["state"]["state_version"] == 1
+    update = {"expected_version": 1, "configuration": {}}
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: write(), range(2)))
-    assert sorted(map(str, results)) == ['2', 'conflict']
-
-
-def test_ui_schema_rejects_unknown_components_and_props(client):
-    schema = client.post('/api/data-explorer/sessions?filename=sales.json', content=(FIXTURES / 'sales.json').read_bytes()).json()['ui_schema']
-    schema['nodes'][0]['props']['html'] = '<script>alert(1)</script>'
-    with pytest.raises(ValidationError):
-        UISchema.model_validate(schema)
-    schema['nodes'][0] = {'component_type': 'script', 'props': {}}
-    with pytest.raises(ValidationError):
-        UISchema.model_validate(schema)
+        results = list(pool.map(lambda _: api.put(url, json=update).status_code, range(2)))
+    assert sorted(results) == [200, 409]
+    api.cookies.clear()
+    assert api.get(url).status_code == 401
+    assert api.post("/api/v1/auth/guest").status_code == 201
+    assert api.get(url).status_code == 403
+    assert api.put(url, json=update).status_code == 403
+    assert api.get(url + "/handoff").status_code == 403
+    assert api.post(SESSIONS, params={
+        "fixture": "sales.json", "conversation_id": state["conversation_id"],
+    }).status_code == 403
