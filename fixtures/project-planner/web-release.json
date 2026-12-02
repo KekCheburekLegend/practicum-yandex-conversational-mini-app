@@ -1,0 +1,73 @@
+{
+  "title": "Запуск веб-платформы v2.0",
+  "target_deadline_day": 10,
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Проектирование REST API и схемы БД",
+      "assignee": "Backend",
+      "duration_days": 3
+    },
+    {
+      "id": "t2",
+      "title": "Реализация авторизации и платёжного шлюза",
+      "assignee": "Backend",
+      "duration_days": 6
+    },
+    {
+      "id": "t3",
+      "title": "Настройка фоновых воркеров и очередей",
+      "assignee": "Backend",
+      "duration_days": 4
+    },
+    {
+      "id": "t4",
+      "title": "Разработка личного кабинета на React + TypeScript",
+      "assignee": "Frontend",
+      "duration_days": 5
+    },
+    {
+      "id": "t5",
+      "title": "E2E тестирование и релиз веб-приложения",
+      "assignee": "QA",
+      "duration_days": 3
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "d1",
+      "from_task_id": "t1",
+      "to_task_id": "t2",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    },
+    {
+      "id": "d2",
+      "from_task_id": "t1",
+      "to_task_id": "t3",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    },
+    {
+      "id": "d3",
+      "from_task_id": "t1",
+      "to_task_id": "t4",
+      "relation": "finish_to_start",
+      "lag_days": -4
+    },
+    {
+      "id": "d4",
+      "from_task_id": "t2",
+      "to_task_id": "t5",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    },
+    {
+      "id": "d5",
+      "from_task_id": "t4",
+      "to_task_id": "t5",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    }
+  ]
+}

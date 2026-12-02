@@ -1,0 +1,53 @@
+{
+  "title": "Спринт #4: Интеграция ML-роутера в Chat Shell",
+  "target_deadline_day": 14,
+  "tasks": [
+    {
+      "id": "s1",
+      "title": "Подготовка датасета и обучение e5-small",
+      "assignee": "ML-Engineer",
+      "duration_days": 4
+    },
+    {
+      "id": "s2",
+      "title": "Квантование модели в ONNX INT8",
+      "assignee": "ML-Engineer",
+      "duration_days": 2
+    },
+    {
+      "id": "s3",
+      "title": "Вёрстка панели Inspect и карточек в React",
+      "assignee": "Frontend",
+      "duration_days": 5
+    },
+    {
+      "id": "s4",
+      "title": "Нагрузочное тестирование и сборка Docker",
+      "assignee": "DevOps",
+      "duration_days": 3
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "sd1",
+      "from_task_id": "s1",
+      "to_task_id": "s2",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    },
+    {
+      "id": "sd2",
+      "from_task_id": "s2",
+      "to_task_id": "s4",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    },
+    {
+      "id": "sd3",
+      "from_task_id": "s3",
+      "to_task_id": "s4",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    }
+  ]
+}
