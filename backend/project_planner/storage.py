@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.base_storage import BaseAppStore, StoreConflict, StoreNotFound
 from core.database import get_db
 from models.tables import AppSession, StateVersion
-from .model import (
+from project_planner.model import (
     APP_ID,
     APP_VERSION,
     STATE_SCHEMA_VERSION,
@@ -18,8 +18,8 @@ from .model import (
     Plan,
     StateEnvelope,
 )
-from .planner import InvalidAction, apply_operation
-from .ui import ui_schema
+from project_planner.planner import InvalidAction, apply_operation
+from project_planner.ui import ui_schema
 
 operation_adapter = TypeAdapter(Operation)
 NotFound = StoreNotFound

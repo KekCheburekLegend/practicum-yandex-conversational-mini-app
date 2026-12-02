@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator, StrictInt
 
-APP_ID = "project_planner"
+APP_ID = "project-planner"
 APP_VERSION = "1.0.0"
 STATE_SCHEMA_VERSION = "1.0"
 MAX_TASKS = 80
@@ -12,7 +12,7 @@ MAX_STATE_VERSION = (2 ** 53) - 1
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-Version = Annotated[int, StringConstraints(Field(strict=True, ge=1, le=MAX_STATE_VERSION))]
+Version = Annotated[StrictInt, Field(ge=1, le=MAX_STATE_VERSION)]
 
 
 class Model(BaseModel):
@@ -70,7 +70,7 @@ class Plan(Model):
 
 class StateEnvelope(Model):
     session_id: str
-    app_id: Literal["project_planner"] = APP_ID
+    app_id: Literal["project-planner"] = APP_ID
     app_version: str = APP_VERSION
     state_schema_version: Literal["1.0"] = STATE_SCHEMA_VERSION
     state_version: Version
@@ -80,7 +80,7 @@ class StateEnvelope(Model):
 
 class FixtureInput(Model):
     kind: Literal["fixture"]
-    fixture: Literal["web-release"]
+    fixture: Literal["web-release", "sprint-clean"]
 
 
 class StructuredInput(Model):
@@ -90,7 +90,6 @@ class StructuredInput(Model):
 
 class Launch(Model):
     conversation_id: Identifier
-    actor_id: Identifier = "local-user"
     input: Annotated[FixtureInput | StructuredInput, Field(discriminator="kind")]
 
 
