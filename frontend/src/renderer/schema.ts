@@ -5,7 +5,7 @@ export type Node =
   | { component_type: 'card'; props: { title: string }; nodes: Node[] }
   | { component_type: 'table'; props: { columns: string[]; rows: string[][] } }
   | { component_type: 'chart'; props: { title: string; values: { label: string; value: number }[] } }
-  | { component_type: 'filter'; props: { label: string; options: string[]; action: string } }
+  | { component_type: 'filter'; props: { label: string; options: string[]; action: string; name?: string } }
   | { component_type: 'form'; props: { label: string; action: string }; nodes: Node[] }
   | { component_type: 'timeline'; props: { items: { date: string; text: string }[] } }
   | { component_type: 'source-link'; props: { label: string; href: string } };
@@ -41,7 +41,8 @@ const contract = {
       required: container ? ['component_type', 'props', 'nodes'] : ['component_type', 'props'],
       properties: {
         component_type: { const: name },
-        props: { type: 'object', additionalProperties: false, required: Object.keys(properties), properties },
+        props: { type: 'object', additionalProperties: false, required: Object.keys(properties),
+          properties: name === 'filter' ? { ...properties, name: identifier } : properties },
         ...(container ? { nodes: children } : {}),
       },
     };
@@ -56,6 +57,18 @@ ajv.addFormat('safe-url', (value: string) => {
 });
 const validate = ajv.compile<UISchema>(contract);
 
+function inspectFields(nodes: Node[], errors: Inspection['errors'], path = '/nodes', fields?: Set<string>) {
+  nodes.forEach((node, index) => {
+    const nodePath = `${path}/${index}`;
+    if (node.component_type === 'filter' && fields) {
+      const name = node.props.name ?? node.props.action;
+      if (fields.has(name)) errors.push({ path: `${nodePath}/props`, message: `Повторное имя поля формы: ${name}` });
+      fields.add(name);
+    }
+    if ('nodes' in node) inspectFields(node.nodes, errors, `${nodePath}/nodes`, node.component_type === 'form' ? new Set() : fields);
+  });
+}
+
 // Bound traversal before Ajv recursion, including cyclic values supplied by callers.
 function withinLimits(value: unknown, depth = 0, budget = { remaining: 10000 }): boolean {
   if (depth > 32 || --budget.remaining < 0) return false;
@@ -68,7 +81,11 @@ function withinLimits(value: unknown, depth = 0, budget = { remaining: 10000 }):
 
 export function inspectSchema(value: unknown): Inspection {
   if (!withinLimits(value)) return { valid: false, errors: [{ path: '/', message: 'Превышен размер или глубина схемы' }] };
-  if (validate(value)) return { valid: true, errors: [] };
+  if (validate(value)) {
+    const errors: Inspection['errors'] = [];
+    inspectFields(value.nodes, errors);
+    return { valid: errors.length === 0, errors };
+  }
   return { valid: false, errors: (validate.errors ?? []).map(error => ({
     path: error.instancePath || '/', message: error.message ?? 'Невалидная схема',
   })) };
