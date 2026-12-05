@@ -14,8 +14,9 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
+from models.tables import AppSession
 
 from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
@@ -25,6 +26,9 @@ from explorer.app import router as explorer_router
 from models.tables import Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
+from research_board.app import router as board_router
+from research_board.board import InvalidAction as BoardInvalidAction
+
 from router.neural import OnnxE5Router, RouterDep
 
 ONNX_DIR = Path(os.getenv("ONNX_ARTIFACT_DIR", str(BASE_DIR / "artifacts" / "e5_small_onnx_int8")))
@@ -176,9 +180,92 @@ async def get_inspect_trace(
     return trace
 
 
+@app.get("/api/v1/conversations")
+async def list_user_conversations(
+        current_user: CurrentUserDep,
+        db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(
+        select(Conversation)
+        .where(Conversation.user_id == current_user.id)
+        .order_by(desc(Conversation.created_at))
+    )
+    conversations = res.scalars().all()
+    return {
+        "conversations": [
+            {
+                "id": c.id,
+                "title": c.title,
+                "created_at": c.created_at,
+            }
+            for c in conversations
+        ]
+    }
+
+
+@app.get("/api/v1/conversations/{conversation_id}/history")
+async def get_conversation_history(
+        conversation_id: str,
+        current_user: CurrentUserDep,
+        db: AsyncSession = Depends(get_db),
+):
+    conv = await verify_conversation_access(conversation_id, current_user, db)
+
+    msg_res = await db.execute(
+        select(Message, RouteTrace)
+        .outerjoin(RouteTrace, RouteTrace.message_id == Message.id)
+        .where(Message.conversation_id == conv.id)
+        .order_by(Message.id.asc())
+    )
+    messages_history = [
+        {
+            "message_id": msg.id,
+            "role": msg.role,
+            "content": msg.content,
+            "dataset_id": msg.dataset_id,
+            "created_at": msg.created_at,
+            "inspect": {
+                "route_trace_id": trace.id,
+                "status": trace.status,
+                "selected_app": trace.selected_app,
+                "confidence": trace.confidence,
+                "reason": trace.reason,
+                "latency_ms": trace.latency_ms,
+            }
+            if trace
+            else None,
+        }
+        for msg, trace in msg_res.all()
+    ]
+
+    # 2. Все запущенные мини-приложения в этом диалоге
+    sess_res = await db.execute(
+        select(AppSession)
+        .where(AppSession.conversation_id == conv.id)
+        .order_by(AppSession.created_at.asc())
+    )
+    sessions_history = [
+        {
+            "session_id": s.id,
+            "app_id": s.app_id,
+            "title": s.title,
+            "current_version": s.current_version,
+            "created_at": s.created_at,
+        }
+        for s in sess_res.scalars().all()
+    ]
+
+    return {
+        "conversation": {"id": conv.id, "title": conv.title},
+        "messages": messages_history,
+        "sessions": sessions_history,
+    }
+
+
 app.include_router(auth_router)
 app.include_router(planner_router)
 app.include_router(explorer_router)
+app.include_router(board_router)
 
 
 @app.exception_handler(StoreNotFound)
@@ -192,5 +279,10 @@ async def conflict_handler(_, exc: StoreConflict):
 
 
 @app.exception_handler(PlannerInvalidAction)
+async def invalid_action_handler(_, exc: Exception):
+    return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
+@app.exception_handler(BoardInvalidAction)
 async def invalid_action_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=422)

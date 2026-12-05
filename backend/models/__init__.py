@@ -1,5 +1,4 @@
 from models.tables import (
-    AppManifest,
     AppSession,
     AuditEvent,
     Conversation,
@@ -11,7 +10,6 @@ from models.tables import (
 )
 
 __all__ = [
-    "AppManifest",
     "AppSession",
     "AuditEvent",
     "Conversation",

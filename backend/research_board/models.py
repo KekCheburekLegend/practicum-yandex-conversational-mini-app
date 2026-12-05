@@ -1,7 +1,10 @@
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
+from pydantic import (AfterValidator, BaseModel,
+                      ConfigDict, Field, HttpUrl,
+                      StringConstraints, model_validator,
+                      StrictInt)
 
 APP_ID = "research-board"
 APP_VERSION = "1.0.0"
@@ -13,7 +16,7 @@ MAX_STATE_VERSION = (2 ** 53) - 1
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
-Version = Annotated[int, Field(strict=True, ge=1, le=MAX_STATE_VERSION)]
+Version = Annotated[StrictInt, Field(strict=True, ge=1, le=MAX_STATE_VERSION)]
 
 
 def safe_url(url: HttpUrl) -> HttpUrl:
@@ -147,7 +150,6 @@ class StructuredInput(Model):
 
 class Launch(Model):
     conversation_id: Identifier
-    actor_id: Identifier = "local-user"
     input: Annotated[FixtureInput | StructuredInput, Field(discriminator="kind")]
 
 

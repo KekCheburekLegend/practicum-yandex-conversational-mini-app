@@ -62,7 +62,7 @@ class ExplorerStore(BaseAppStore):
     async def save(self, session: AppSession, dataset: Dataset, user_id: str,
                    update: SaveState) -> tuple[AppSession, StateVersion]:
         if (session.algorithm_version, session.state_schema_version) != (
-            self.algorithm_version, self.state_schema_version,
+                self.algorithm_version, self.state_schema_version,
         ):
             raise StoreConflict("Нужна миграция версии алгоритма или формата состояния")
 
@@ -78,3 +78,52 @@ class ExplorerStore(BaseAppStore):
             build_ui=lambda payload: make_ui_schema(parsed, config, payload["aggregates"]),
         )
         return session, state
+
+    critical_actions = frozenset({"reset_configuration", "export"})
+
+    async def request_critical_action(
+        self,
+        session: AppSession,
+        user_id: str,
+        expected_version: int,
+        action_name: str,
+    ) -> tuple[AppSession, StateVersion, dict | None]:
+        return await self.commit_action(
+            session_id=session.id,
+            user_id=user_id,
+            expected_version=expected_version,
+            action_name=action_name,
+            operation_dump={"action": action_name},
+            compute_next_payload=lambda current: current,
+        )
+
+    async def decide(
+        self,
+        session: AppSession,
+        dataset: Dataset,
+        confirmation_id: str,
+        approved: bool,
+    ) -> tuple[AppSession, StateVersion, dict]:
+        def apply_approved(current_payload: dict, op_args: dict):
+            action = op_args.get("action")
+            if action == "reset_configuration":
+                config = Configuration()
+                return self._payload(dataset.parsed_dataset, config), {"reset": True}
+            if action == "export":
+                return current_payload, {"export": {"filename": dataset.filename, "payload": current_payload}}
+            return current_payload, None
+
+        session_row, state_row, result = await self.resolve_confirmation(
+            session_id=session.id,
+            confirmation_id=confirmation_id,
+            approved=approved,
+            apply_approved_operation=apply_approved,
+        )
+        if approved and result.get("result", {}).get("reset"):
+            state_row.ui_schema = make_ui_schema(
+                dataset.parsed_dataset, Configuration(), state_row.payload["aggregates"]
+            )
+            await self.db.commit()
+            await self.db.refresh(state_row)
+
+        return session_row, state_row, result

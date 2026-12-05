@@ -1,8 +1,9 @@
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, File, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel, Field
 
 from core.database import get_db
 from core.security import CurrentUserDep, verify_conversation_access
@@ -100,7 +101,6 @@ async def _read_and_validate_upload(upload: UploadFile) -> tuple[str, str, bytes
 
 @router.post("", status_code=201)
 async def create(
-        request: Request,
         store: StoreDep,
         user: CurrentUserDep,
         s3: S3Dep,
@@ -151,28 +151,6 @@ async def create(
         await s3.delete_file(s3_key)
         raise
 
-    # content = bytearray()
-    # async for chunk in request.stream():
-    #     if fixture is not None and chunk:
-    #         raise HTTPException(422, "Для fixture тело запроса должно быть пустым")
-    #     if len(content) + len(chunk) > MAX_BYTES:
-    #         raise HTTPException(413, "Размер файла превышает 1 000 000 байт")
-    #     content.extend(chunk)
-    # if fixture is not None:
-    #     filename = fixture
-    #     raw = (FIXTURES / fixture).read_bytes()
-    # else:
-    #     raw = bytes(content)
-    #
-    # filename = PureWindowsPath(filename.filename).name
-    # if "\x00" in filename:
-    #     raise HTTPException(422, "Некорректное имя файла")
-    # try:
-    #     parsed = parse_dataset(filename, raw)
-    #     return view(*await store.create(user.id, conversation_id, filename, raw, parsed))
-    # except (InvalidDataset, InvalidConfiguration) as exc:
-    #     raise HTTPException(422, str(exc)) from exc
-
 
 @router.get("/{session_id}")
 async def get(session_id: str, store: StoreDep, user: CurrentUserDep, version: HistoricalVersion = None):
@@ -189,6 +167,62 @@ async def save(session_id: str, update: SaveState, store: StoreDep, user: Curren
     return view(session, state, dataset)
 
 
+class CriticalActionRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    action: Literal["reset_configuration", "export"]
+
+
+class DecisionRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+
+
+@router.post("/{session_id}/actions")
+async def request_action(
+        response: Response,
+        session_id: str,
+        action_in: CriticalActionRequest,
+        store: StoreDep,
+        user: CurrentUserDep,
+):
+    session, _, dataset = await load_owned(store, user, session_id, None)
+    session, state, confirmation = await store.request_critical_action(
+        session=session,
+        user_id=user.id,
+        expected_version=action_in.expected_version,
+        action_name=action_in.action,
+    )
+    result = view(session, state, dataset)
+    if confirmation is not None:
+        response.status_code = 202
+        result["confirmation"] = confirmation
+    return result
+
+
+@router.post("/{session_id}/confirmations/{confirmation_id}")
+async def confirm(
+        session_id: str,
+        confirmation_id: str,
+        decision_in: DecisionRequest,
+        store: StoreDep,
+        user: CurrentUserDep,
+):
+    session, _, dataset = await load_owned(store, user, session_id, None)
+    session, state, confirmation = await store.decide(
+        session=session,
+        dataset=dataset,
+        confirmation_id=confirmation_id,
+        approved=(decision_in.decision == "approve"),
+    )
+    return {**view(session, state, dataset), "confirmation": confirmation}
+
+
 @router.get("/{session_id}/handoff")
 async def handoff(session_id: str, store: StoreDep, user: CurrentUserDep, version: HistoricalVersion = None):
     return envelope(*await load_owned(store, user, session_id, version))
+
+
+@router.get("/{session_id}/audit")
+async def get_audit(session_id: str, store: StoreDep, user: CurrentUserDep):
+    session, _ = await store.get_session_state(session_id)
+    await verify_conversation_access(session.conversation_id, user, store.db)
+    return {"events": await store.get_audit_events(session_id)}
