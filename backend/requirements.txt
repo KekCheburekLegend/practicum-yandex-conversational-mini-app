@@ -10,3 +10,5 @@ onnxruntime>=1.19.0
 tokenizers>=0.20.0
 numpy>=1.26.0
 huggingface_hub>=0.25.0
+aiobotocore>=2.15.0
+python-multipart>=0.0.12

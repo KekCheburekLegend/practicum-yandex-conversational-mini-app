@@ -20,3 +20,5 @@ RUSTFS_SECRET_KEY = os.getenv("RUSTFS_SECRET_KEY")
 RUSTFS_HOST = os.getenv("RUSTFS_HOST", "localhost")
 RUSTFS_PORT = os.getenv("RUSTFS_PORT", "9000")
 RUSTFS_ENDPOINT_URL = os.getenv("RUSTFS_ENDPOINT_URL", f"http://{RUSTFS_HOST}:{RUSTFS_PORT}")
+RUSTFS_BUCKET = os.getenv("RUSTFS_BUCKET", "mini-app-studio")
+USE_S3 = os.getenv("USE_S3", "false").lower() == "true"

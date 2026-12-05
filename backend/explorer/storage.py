@@ -18,7 +18,9 @@ class ExplorerStore(BaseAppStore):
         }
 
     async def create(self, user_id: str, conversation_id: str | None,
-                     filename: str, raw: bytes, parsed: dict) -> tuple[AppSession, StateVersion, Dataset]:
+                     filename: str, raw: bytes, parsed: dict,
+                     s3_bucket: str | None = None, s3_key: str | None = None,
+                     ) -> tuple[AppSession, StateVersion, Dataset]:
         config = Configuration()
         initial = self._payload(parsed, config)
         schema = make_ui_schema(parsed, config, initial["aggregates"])
@@ -33,7 +35,9 @@ class ExplorerStore(BaseAppStore):
             file_ext=filename.rsplit(".", 1)[-1].lower(),
             size_bytes=len(raw),
             sha256=parsed["sha256"],
-            original_bytes=raw,
+            s3_bucket=s3_bucket,
+            s3_key=s3_key,
+            original_bytes=None if s3_key else raw,
             parsed_dataset=parsed,
         )
         self.db.add(dataset)
