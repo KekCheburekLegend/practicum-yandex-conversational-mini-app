@@ -153,7 +153,15 @@ async def create(
         _validate_upload_bytes(raw)
     else:
         assert fixture is not None
-        if await request.body():
+        # Starlette may already have consumed the stream while parsing the
+        # optional multipart form. For a fixture only the declared body length
+        # matters, and it must be zero.
+        content_length = request.headers.get("content-length")
+        try:
+            body_length = int(content_length) if content_length else 0
+        except ValueError as exc:
+            raise HTTPException(422, "Некорректный Content-Length") from exc
+        if body_length > 0:
             raise HTTPException(422, "Для fixture тело запроса должно быть пустым")
         safe_name, ext = _validate_filename(fixture)
         raw = (FIXTURES / fixture).read_bytes()
