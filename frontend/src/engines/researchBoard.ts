@@ -18,9 +18,15 @@ export type BoardEvidence = {
   locator?: string | null;
 };
 
-export type BoardLinkResolution = {
+export type BoardResolution = {
   status: 'open' | 'resolved';
   note?: string | null;
+};
+
+/** A contradiction resolution keyed by link ID, mirroring backend `Contradiction`. */
+export type BoardResolutionEntry = {
+  link_id: string;
+  resolution: BoardResolution;
 };
 
 export type BoardLink = {
@@ -29,7 +35,6 @@ export type BoardLink = {
   from_id: string;
   to_claim_id: string;
   relation: 'supports' | 'contradicts';
-  resolution?: BoardLinkResolution | null;
 };
 
 export type Board = {
@@ -38,6 +43,7 @@ export type Board = {
   sources: BoardSource[];
   evidence: BoardEvidence[];
   links: BoardLink[];
+  resolutions: BoardResolutionEntry[];
 };
 
 export type ClaimStatus = 'supported' | 'unsupported' | 'disputed';
@@ -88,8 +94,11 @@ function fromTypeOf(link: BoardLink): 'evidence' | 'claim' {
   return link.from_type === 'claim' ? 'claim' : 'evidence';
 }
 
-function isOpen(link: BoardLink): boolean {
-  return link.resolution?.status !== 'resolved';
+function isOpen(
+  link: BoardLink,
+  resolutions: Map<string, BoardResolution>,
+): boolean {
+  return resolutions.get(link.id)?.status !== 'resolved';
 }
 
 function directionKey(link: BoardLink): string {
@@ -142,6 +151,31 @@ function pushTo(map: Map<string, BoardLink[]>, key: string, link: BoardLink): vo
   }
 }
 
+/**
+ * Builds the resolution lookup used by the assessment. Only entries for valid
+ * contradicting links are considered; duplicate entries keep their first valid
+ * value and dangling/support resolutions are ignored.
+ */
+function resolutionsByLink(
+  board: Board,
+  links: BoardLink[],
+): Map<string, BoardResolution> {
+  const contradictionIds = new Set(
+    links
+      .filter((link) => link.relation === 'contradicts')
+      .map((link) => link.id),
+  );
+  const result = new Map<string, BoardResolution>();
+
+  for (const entry of board.resolutions ?? []) {
+    if (!entry?.resolution || !contradictionIds.has(entry.link_id)) continue;
+    if (result.has(entry.link_id)) continue;
+    result.set(entry.link_id, entry.resolution);
+  }
+
+  return result;
+}
+
 function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
@@ -158,6 +192,7 @@ function unique(values: string[]): string[] {
  */
 export function assessBoard(board: Board): BoardAssessment {
   const links = validLinks(board);
+  const resolutions = resolutionsByLink(board, links);
   const evidenceLinks = new Map<string, BoardLink[]>();
   const contradictions = new Map<string, BoardLink[]>();
   const unresolvedContradictions: BoardLink[] = [];
@@ -172,7 +207,7 @@ export function assessBoard(board: Board): BoardAssessment {
       if (fromType === 'claim') {
         pushTo(contradictions, link.from_id, link);
       }
-      if (isOpen(link)) {
+      if (isOpen(link, resolutions)) {
         unresolvedContradictions.push(link);
       }
     }
@@ -181,7 +216,9 @@ export function assessBoard(board: Board): BoardAssessment {
   const claims: ClaimAssessment[] = board.claims.map((claim) => {
     const claimEvidence = evidenceLinks.get(claim.id) ?? [];
     const claimContradictions = contradictions.get(claim.id) ?? [];
-    const unresolved = claimContradictions.filter(isOpen);
+    const unresolved = claimContradictions.filter((link) =>
+      isOpen(link, resolutions),
+    );
     const supportIds = unique(
       claimEvidence
         .filter((link) => link.relation === 'supports')
@@ -242,7 +279,11 @@ export function filterClaims(
 }
 
 function copyBoard(board: Board): Board {
-  return { ...board, links: [...board.links] };
+  return {
+    ...board,
+    links: [...board.links],
+    resolutions: [...(board.resolutions ?? [])],
+  };
 }
 
 /**
@@ -260,22 +301,31 @@ export function addLink(board: Board, link: BoardLink): Board {
   if (idExists || directionExists) {
     return copyBoard(board);
   }
-  return { ...board, links: [...board.links, link] };
+  return {
+    ...board,
+    links: [...board.links, link],
+    resolutions: [...(board.resolutions ?? [])],
+  };
 }
 
-/** Removes a link (and its inline resolution) from a local board copy. */
+/** Removes a link and its resolution from a local board copy. */
 export function removeLink(board: Board, linkId: string): Board {
   return {
     ...board,
     links: board.links.filter((link) => link.id !== linkId),
+    resolutions: (board.resolutions ?? []).filter(
+      (entry) => entry.link_id !== linkId,
+    ),
   };
 }
 
 /**
- * Sets or reopens the inline resolution of a contradicting link. Resolutions
- * for non-contradiction links are ignored, mirroring the backend integrity
- * rule. The backend additionally requires a note for `resolved`; the preview
- * helper accepts an omitted note.
+ * Sets or reopens a resolution for a contradicting link. The separate
+ * `resolutions` array is updated immutably, mirroring `apply_operation`:
+ * existing entries for the link are replaced and the new one is appended.
+ * Resolutions for non-contradiction links are ignored. The backend
+ * additionally requires a note for `resolved`; the preview helper accepts an
+ * omitted note.
  */
 export function setResolution(
   board: Board,
@@ -283,23 +333,25 @@ export function setResolution(
   status: 'open' | 'resolved',
   note?: string,
 ): Board {
-  const targetIndex = board.links.findIndex(
+  const target = validLinks(board).find(
     (link) => link.id === linkId && link.relation === 'contradicts',
   );
-  if (targetIndex === -1) {
+  if (!target) {
     return copyBoard(board);
   }
 
-  const resolution: BoardLinkResolution =
+  const resolution: BoardResolution =
     status === 'resolved'
       ? { status, note: note ?? null }
       : { status: 'open', note: null };
 
   return {
     ...board,
-    links: board.links.map((link, index) =>
-      index === targetIndex ? { ...link, resolution } : link,
-    ),
+    links: [...board.links],
+    resolutions: [
+      ...(board.resolutions ?? []).filter((entry) => entry.link_id !== linkId),
+      { link_id: linkId, resolution },
+    ],
   };
 }
 

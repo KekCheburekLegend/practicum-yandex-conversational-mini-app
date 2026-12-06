@@ -52,6 +52,7 @@ const urbanTrees: Board = {
       relation: 'contradicts',
     },
   ],
+  resolutions: [],
 };
 
 function assessed(board: Board, claimId: string): ClaimAssessment {
@@ -66,6 +67,7 @@ const emptyBoard: Board = {
   sources: [],
   evidence: [],
   links: [],
+  resolutions: [],
 };
 
 describe('assessBoard', () => {
@@ -111,10 +113,27 @@ describe('assessBoard', () => {
     expect(maintenance.contradictions).toEqual([]);
   });
 
-  it('treats a missing resolution as open and a resolved contradiction as closed', () => {
+  it('reads the separate backend resolutions and treats a missing entry as open', () => {
     const night = assessed(urbanTrees, 'night-heat');
-    expect(night.contradictions[0]?.resolution).toBeUndefined();
+    expect(urbanTrees.resolutions).toEqual([]);
     expect(night.unresolved_ids).toEqual(['night-contradiction']);
+
+    const backendResolved: Board = {
+      ...urbanTrees,
+      resolutions: [
+        {
+          link_id: 'night-contradiction',
+          resolution: {
+            status: 'resolved',
+            note: 'Измерения относятся к двум улицам.',
+          },
+        },
+      ],
+    };
+    const backendNight = assessed(backendResolved, 'night-heat');
+    expect(backendNight.unresolved_ids).toEqual([]);
+    expect(backendNight.status).toBe('unsupported');
+    expect(assessBoard(backendResolved).open_contradiction_count).toBe(0);
 
     const resolved = setResolution(
       urbanTrees,
@@ -123,10 +142,16 @@ describe('assessBoard', () => {
       'Измерения относятся к двум улицам.',
     );
     const resolvedNight = assessed(resolved, 'night-heat');
-    expect(resolvedNight.contradictions[0]?.resolution).toEqual({
-      status: 'resolved',
-      note: 'Измерения относятся к двум улицам.',
-    });
+    expect(resolved.resolutions).toEqual([
+      {
+        link_id: 'night-contradiction',
+        resolution: {
+          status: 'resolved',
+          note: 'Измерения относятся к двум улицам.',
+        },
+      },
+    ]);
+    expect(resolved.links[1]).not.toHaveProperty('resolution');
     expect(resolvedNight.unresolved_ids).toEqual([]);
     expect(resolvedNight.status).toBe('unsupported');
     expect(assessBoard(resolved).open_contradiction_count).toBe(0);
@@ -135,7 +160,12 @@ describe('assessBoard', () => {
     const reopenedNight = assessed(reopened, 'night-heat');
     expect(reopenedNight.unresolved_ids).toEqual(['night-contradiction']);
     expect(reopenedNight.status).toBe('disputed');
-    expect(reopenedNight.contradictions[0]?.resolution).toEqual({ status: 'open', note: null });
+    expect(reopened.resolutions).toEqual([
+      {
+        link_id: 'night-contradiction',
+        resolution: { status: 'open', note: null },
+      },
+    ]);
     expect(assessBoard(reopened).open_contradiction_count).toBe(1);
   });
 
@@ -176,6 +206,7 @@ describe('assessBoard', () => {
           relation: 'contradicts',
         },
       ],
+      resolutions: [],
     };
 
     const disputed = assessBoard(board);
@@ -239,6 +270,7 @@ describe('assessBoard', () => {
           relation: 'supports',
         },
       ],
+      resolutions: [],
     };
 
     const assessment = assessBoard(board);
@@ -268,6 +300,35 @@ describe('assessBoard', () => {
     expect(summer?.evidence_links).toHaveLength(1);
     expect(night?.unresolved_ids).toEqual(['night-contradiction']);
     expect(assessment.open_contradiction_count).toBe(1);
+  });
+
+  it('ignores resolutions for dangling links and keeps the first duplicate entry', () => {
+    const board: Board = {
+      ...urbanTrees,
+      resolutions: [
+        {
+          link_id: 'missing-link',
+          resolution: { status: 'resolved', note: 'Нет такой связи' },
+        },
+        {
+          link_id: 'day-support',
+          resolution: { status: 'resolved', note: 'Поддержка не противоречие' },
+        },
+        {
+          link_id: 'night-contradiction',
+          resolution: { status: 'resolved', note: 'Первое решение' },
+        },
+        {
+          link_id: 'night-contradiction',
+          resolution: { status: 'open', note: null },
+        },
+      ],
+    };
+
+    const assessment = assessBoard(board);
+    const night = assessment.claims.find((item) => item.claim.id === 'night-heat');
+    expect(night?.unresolved_ids).toEqual([]);
+    expect(assessment.open_contradiction_count).toBe(0);
   });
 
   it('handles an empty board', () => {
@@ -387,41 +448,99 @@ describe('local board mutations', () => {
 
     expect(resolved).not.toBe(urbanTrees);
     expect(resolved.links).not.toBe(urbanTrees.links);
+    expect(resolved.resolutions).not.toBe(urbanTrees.resolutions);
     expect(urbanTrees).toEqual(encoded);
-    expect(encoded.links[1]?.resolution).toBeUndefined();
+    expect(encoded.resolutions).toEqual([]);
 
     const reopened = setResolution(resolved, 'night-contradiction', 'open');
     expect(reopened).not.toBe(resolved);
     expect(assessed(resolved, 'night-heat').status).toBe('unsupported');
     expect(assessed(reopened, 'night-heat').status).toBe('disputed');
-    expect(resolved.links[1]?.resolution).toEqual({
-      status: 'resolved',
-      note: 'Ограничение выборки',
-    });
+    expect(resolved.resolutions).toEqual([
+      {
+        link_id: 'night-contradiction',
+        resolution: { status: 'resolved', note: 'Ограничение выборки' },
+      },
+    ]);
   });
 
   it('ignores resolutions for supports links and unknown ids', () => {
     const supportResolution = setResolution(urbanTrees, 'day-support', 'resolved', 'Нельзя');
     const unknownResolution = setResolution(urbanTrees, 'missing-link', 'resolved', 'Нельзя');
+    const danglingBoard: Board = {
+      ...urbanTrees,
+      links: [
+        ...urbanTrees.links,
+        {
+          id: 'dangling-contradiction',
+          from_type: 'evidence',
+          from_id: 'ghost-evidence',
+          to_claim_id: 'night-heat',
+          relation: 'contradicts',
+        },
+      ],
+    };
+    const danglingResolution = setResolution(
+      danglingBoard,
+      'dangling-contradiction',
+      'resolved',
+      'Нельзя',
+    );
 
     expect(supportResolution).not.toBe(urbanTrees);
     expect(supportResolution.links).toEqual(urbanTrees.links);
+    expect(supportResolution.resolutions).toEqual([]);
     expect(unknownResolution.links).toEqual(urbanTrees.links);
-    expect(urbanTrees.links[0]?.resolution).toBeUndefined();
+    expect(unknownResolution.resolutions).toEqual([]);
+    expect(danglingResolution.resolutions).toEqual([]);
+    expect(urbanTrees.resolutions).toEqual([]);
+  });
+
+  it('replaces prior resolution entries for the same link', () => {
+    const board: Board = {
+      ...urbanTrees,
+      resolutions: [
+        {
+          link_id: 'night-contradiction',
+          resolution: { status: 'open', note: null },
+        },
+        {
+          link_id: 'night-contradiction',
+          resolution: { status: 'resolved', note: 'Старое решение' },
+        },
+      ],
+    };
+
+    const resolved = setResolution(board, 'night-contradiction', 'resolved', 'Новое решение');
+    expect(resolved.resolutions).toEqual([
+      {
+        link_id: 'night-contradiction',
+        resolution: { status: 'resolved', note: 'Новое решение' },
+      },
+    ]);
+    expect(board.resolutions).toHaveLength(2);
   });
 
   it('accepts a resolved status without a note in the preview', () => {
     const resolved = setResolution(urbanTrees, 'night-contradiction', 'resolved');
     const night = assessed(resolved, 'night-heat');
 
-    expect(night.contradictions[0]?.resolution).toEqual({ status: 'resolved', note: null });
+    expect(resolved.resolutions).toEqual([
+      {
+        link_id: 'night-contradiction',
+        resolution: { status: 'resolved', note: null },
+      },
+    ]);
     expect(night.status).toBe('unsupported');
     expect(assessBoard(resolved).open_contradiction_count).toBe(0);
   });
 
-  it('clears a disputed claim when its contradiction is removed', () => {
-    const removed = removeLink(urbanTrees, 'night-contradiction');
+  it('clears a disputed claim when its contradiction and resolution are removed', () => {
+    const resolved = setResolution(urbanTrees, 'night-contradiction', 'resolved', 'Проверено');
+    const removed = removeLink(resolved, 'night-contradiction');
 
+    expect(removed.resolutions).toEqual([]);
+    expect(removed.links).toHaveLength(1);
     expect(assessed(removed, 'night-heat').status).toBe('unsupported');
     expect(assessBoard(removed).open_contradiction_count).toBe(0);
     expect(assessed(urbanTrees, 'night-heat').status).toBe('disputed');
@@ -465,6 +584,9 @@ describe('buildHandoffPreview', () => {
     expect(preview.contradictions).toEqual([
       'Деревья снижают ночную температуру на всех изученных улицах.',
     ]);
+
+    const resolved = setResolution(urbanTrees, 'night-contradiction', 'resolved', 'Проверено');
+    expect(buildHandoffPreview(resolved).contradictions).toEqual([]);
   });
 
   it('includes both claims of an unresolved claim-claim contradiction exactly once', () => {
@@ -481,6 +603,7 @@ describe('buildHandoffPreview', () => {
         { id: 'a-b', from_type: 'claim', from_id: 'a', to_claim_id: 'b', relation: 'contradicts' },
         { id: 'b-c', from_type: 'claim', from_id: 'b', to_claim_id: 'c', relation: 'contradicts' },
       ],
+      resolutions: [],
     };
 
     expect(buildHandoffPreview(board).contradictions).toEqual(['A', 'B', 'C']);
