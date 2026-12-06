@@ -1,0 +1,4 @@
+{
+  "fixture": "cycle-conflict",
+  "conflicts": ["cycle"]
+}

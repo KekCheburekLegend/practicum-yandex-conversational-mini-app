@@ -1,0 +1,27 @@
+{
+  "title": "Релиз мобильного приложения",
+  "target_deadline_day": 6,
+  "tasks": [
+    {
+      "id": "m1",
+      "title": "Дизайн ключевых экранов",
+      "assignee": "Designer",
+      "duration_days": 3
+    },
+    {
+      "id": "m2",
+      "title": "Разработка и сборка приложения",
+      "assignee": "Mobile",
+      "duration_days": 4
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "m1-m2",
+      "from_task_id": "m1",
+      "to_task_id": "m2",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    }
+  ]
+}

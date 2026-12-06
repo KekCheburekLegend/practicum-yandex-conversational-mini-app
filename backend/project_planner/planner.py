@@ -76,7 +76,13 @@ class ScheduledTask:
 @dataclass
 class PlanConflict:
     id: str
-    type: Literal["cycle", "deadline_overrun", "assignee_overload", "negative_gap"]
+    type: Literal[
+        "cycle",
+        "deadline_overrun",
+        "assignee_overload",
+        "negative_gap",
+        "dependency_overlap",
+    ]
     severity: Literal["critical", "warning"]
     task_ids: list[str]
     message: str
@@ -171,6 +177,9 @@ class PlanAssessment:
 
         self.total_duration_days = max(ef.values(), default=0)
 
+        # Конфликт 2: Накладка задач из-за отрицательного лага зависимости.
+        self._add_dependency_overlaps(es, ef)
+
         # Обратный проход (Late Start / Late Finish)
         ls: dict[str, int] = {}
         lf: dict[str, int] = {}
@@ -188,7 +197,7 @@ class PlanAssessment:
         self.critical_path = [tid for tid in topo_order if es[tid] == ls[tid]]
         critical_set = set(self.critical_path)
 
-        # Конфликт 2: Срыв общего дедлайна проекта
+        # Конфликт 3: Срыв общего дедлайна проекта
         if self.plan.target_deadline_day is not None and self.total_duration_days > self.plan.target_deadline_day:
             overrun = self.total_duration_days - self.plan.target_deadline_day
             self.conflicts.append(
@@ -204,7 +213,7 @@ class PlanAssessment:
                 )
             )
 
-        # Конфликт 3: Перегрузка исполнителя (накладка параллельных задач)
+        # Конфликт 4: Перегрузка исполнителя (накладка параллельных задач)
         by_assignee: dict[str, list[str]] = defaultdict(list)
         for tid in topo_order:
             by_assignee[self.tasks_map[tid].assignee].append(tid)
@@ -254,6 +263,58 @@ class PlanAssessment:
             }
             for dep in self.plan.dependencies
         ]
+
+    def _add_dependency_overlaps(self, es: dict[str, int], ef: dict[str, int]) -> None:
+        """Добавляет критические конфликты ``dependency_overlap``.
+
+        Отрицательный лаг разрешает задачам пересекаться по времени. Конфликтом
+        считаем только фактическую накладку в календаре проекта:
+
+        * ``finish_to_start``: ``es[to] < ef[from]`` — преемник начался до
+          завершения предшественника;
+        * ``start_to_start``: ``es[to] < es[from]`` — преемник начался раньше
+          предшественника, то есть предшественник стартует после преемника.
+
+        Дополнительно требуется ``lag_days < 0``. Положительные лаги и
+        параллельные задачи без зависимости не могут дать этот конфликт.
+        Если отрицательный лаг уводит расчётный старт раньше дня 0, то он уже
+        отмечен предупреждением ``negative_gap``; ``dependency_overlap`` в
+        этом случае не дублируется. Если другая зависимость сдвигает преемника
+        позже, фактической накладки нет и конфликт не создаётся.
+        """
+        for dep in self.plan.dependencies:
+            if dep.lag_days >= 0:
+                continue
+
+            predecessor = self.tasks_map[dep.from_task_id]
+            successor = self.tasks_map[dep.to_task_id]
+            anchor = ef[dep.from_task_id] if dep.relation == "finish_to_start" else es[dep.from_task_id]
+
+            # Такие лаги относятся к negative_gap, а не к накладке внутри плана.
+            if anchor + dep.lag_days < 0:
+                continue
+
+            if dep.relation == "finish_to_start":
+                overlaps = es[dep.to_task_id] < ef[dep.from_task_id]
+                boundary = f"завершения '{predecessor.title}' (день {ef[dep.from_task_id]})"
+            else:
+                overlaps = es[dep.to_task_id] < es[dep.from_task_id]
+                boundary = f"старта '{predecessor.title}' (день {es[dep.from_task_id]})"
+
+            if overlaps:
+                self.conflicts.append(
+                    PlanConflict(
+                        id=f"conflict-overlap-{dep.id}",
+                        type="dependency_overlap",
+                        severity="critical",
+                        task_ids=[dep.from_task_id, dep.to_task_id],
+                        message=(
+                            f"Накладка по зависимости {dep.id} (лаг {dep.lag_days} дн.): "
+                            f"'{successor.title}' начинается в день {es[dep.to_task_id]} "
+                            f"раньше {boundary}"
+                        ),
+                    )
+                )
 
 
 def handoff(state: StateEnvelope, conversation_id: str) -> dict:
