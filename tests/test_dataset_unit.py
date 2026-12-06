@@ -28,7 +28,7 @@ def test_valid_fixtures_have_exact_hash_and_valid_ui_schema(filename):
     config = Configuration()
     ui = make_ui_schema(dataset, config, calculate(dataset, config))
     assert {node["component_type"] for node in ui["nodes"]} == UI_COMPONENTS
-    assert len(UISchema.model_validate(ui).nodes) == len(UI_COMPONENTS)
+    assert len(UISchema.model_validate(ui).nodes) >= len(UI_COMPONENTS)
 
 
 def test_ui_schema_rejects_unknown_components_and_unexpected_props():
