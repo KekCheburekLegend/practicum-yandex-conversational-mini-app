@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SchemaRenderer } from './SchemaRenderer';
 import type { Node, UISchema } from './schema';
 
+type InputProps = Extract<Node, { component_type: 'input' }>['props'];
 const filter = (action: string): Node => ({ component_type: 'filter', props: { label: action, action, options: ['А', 'Б'] } });
+const input = (name: string, type: 'text' | 'number', props: Partial<InputProps> = {}): Node =>
+  ({ component_type: 'input', props: { label: name, name, type, ...props } });
 const form = (action: string, nodes: Node[]): Node => ({ component_type: 'form', props: { label: action, action }, nodes });
 const schema = (nodes: Node[]): UISchema => ({ schema_version: '1.0', app_id: 'research', nodes });
 
@@ -25,9 +28,45 @@ describe('form payload', () => {
     act(() => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); });
   }
   function submit(index = 0) { act(() => container.querySelectorAll('button')[index].click()); }
-  function expectAction(action: string, payload: Record<string, string>) {
+  function type(index: number, value: string) {
+    const element = container.querySelectorAll('input')[index];
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => { setValue.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })); });
+  }
+  function expectAction(action: string, payload: Record<string, number | string | null>) {
     expect(onAction).toHaveBeenLastCalledWith({ app_id: 'research', action, payload });
   }
+  it('submits text and numeric input values together with filters', () => {
+    render(schema([form('submit', [filter('status'), input('title', 'text', { placeholder: 'Название' }), input('amount', 'number')])]));
+    choose(0, 'А'); type(0, 'Новый иск'); type(1, '42');
+    submit(); expectAction('submit', { status: 'А', title: 'Новый иск', amount: 42 });
+  });
+  it('includes initial input values and submits an empty number as null', () => {
+    render(schema([form('submit', [input('title', 'text', { value: 'Черновик' }), input('amount', 'number', { value: 7 })])]));
+    submit(); expectAction('submit', { title: 'Черновик', amount: 7 });
+    type(1, ''); submit(); expectAction('submit', { title: 'Черновик', amount: null });
+  });
+  it('keeps standalone input values local without emitting actions', () => {
+    render(schema([input('query', 'text'), form('submit', [filter('status')])]));
+    type(0, 'поиск');
+    expect(onAction).not.toHaveBeenCalled();
+    expect((container.querySelectorAll('input')[0] as HTMLInputElement).value).toBe('поиск');
+    choose(0, 'А'); submit(); expectAction('submit', { status: 'А' });
+  });
+  it('retains input values for equivalent schemas and resets on changed schema', () => {
+    const first = schema([form('submit', [input('title', 'text')])]); render(first); type(0, 'Новое');
+    render(structuredClone(first)); submit(); expectAction('submit', { title: 'Новое' });
+    render(schema([form('submit', [input('comment', 'text')])]));
+    expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
+    submit(); expectAction('submit', { comment: '' });
+  });
+  it('isolates input fields between sibling and nested forms', () => {
+    render(schema([form('outer', [input('title', 'text'), form('inner', [input('title', 'text')])]), form('sibling', [input('title', 'number')])]));
+    type(0, 'Внешний'); type(1, 'Внутренний'); type(2, '3');
+    submit(0); expectAction('inner', { title: 'Внутренний' });
+    submit(1); expectAction('outer', { title: 'Внешний' });
+    submit(2); expectAction('sibling', { title: 3 });
+  });
   it('submits current values through cards and preserves filter events', () => {
     render(schema([form('submit', [filter('status'), { component_type: 'card', props: { title: 'Details' }, nodes: [filter('source')] }])]));
     choose(0, 'А'); choose(1, 'Б'); choose(0, 'Б');

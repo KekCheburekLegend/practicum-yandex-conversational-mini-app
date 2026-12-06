@@ -6,6 +6,17 @@ export type Node =
   | { component_type: 'table'; props: { columns: string[]; rows: string[][] } }
   | { component_type: 'chart'; props: { title: string; values: { label: string; value: number }[] } }
   | { component_type: 'filter'; props: { label: string; options: string[]; action: string; name?: string } }
+  | { component_type: 'input'; props: {
+      label: string;
+      name: string;
+      type: 'text' | 'number';
+      placeholder?: string;
+      value?: string | number;
+      min?: number;
+      max?: number;
+      step?: number;
+      required?: boolean;
+    } }
   | { component_type: 'form'; props: { label: string; action: string }; nodes: Node[] }
   | { component_type: 'timeline'; props: { items: { date: string; text: string }[] } }
   | { component_type: 'graph'; props: {
@@ -39,6 +50,17 @@ const graphEdge = {
     label: { type: 'string', minLength: 1, maxLength: 200 },
   },
 };
+const inputProps = {
+  label: { type: 'string', minLength: 1, maxLength: 200 },
+  name: identifier,
+  type: { enum: ['text', 'number'] },
+  placeholder: { type: 'string', maxLength: 500 },
+  value: { anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'number' }] },
+  min: { type: 'number' },
+  max: { type: 'number' },
+  step: { type: 'number' },
+  required: { type: 'boolean' },
+};
 const primitives = {
   text: { text },
   card: { title: text },
@@ -48,6 +70,7 @@ const primitives = {
     properties: { label: text, value: { type: 'number', minimum: 0, maximum: 1000000000 } },
   } } },
   filter: { label: text, options: { ...stringList, minItems: 1 }, action: identifier },
+  input: inputProps,
   form: { label: text, action: identifier },
   timeline: { items: { type: 'array', maxItems: 100, items: {
     type: 'object', additionalProperties: false, required: ['date', 'text'], properties: { date: text, text },
@@ -57,7 +80,10 @@ const primitives = {
     edges: { type: 'array', maxItems: 100, items: graphEdge } },
   'source-link': { label: text, href: { type: 'string', maxLength: 2000, format: 'safe-url' } },
 };
-const optionalProps: Record<string, readonly string[]> = { graph: ['title'] };
+const optionalProps: Record<string, readonly string[]> = {
+  graph: ['title'],
+  input: ['placeholder', 'value', 'min', 'max', 'step', 'required'],
+};
 const contract = {
   type: 'object', additionalProperties: false,
   required: ['schema_version', 'app_id', 'nodes'],
@@ -89,12 +115,23 @@ const validate = ajv.compile<UISchema>(contract);
 function inspectFields(nodes: Node[], errors: Inspection['errors'], path = '/nodes', fields?: Set<string>) {
   nodes.forEach((node, index) => {
     const nodePath = `${path}/${index}`;
-    if (node.component_type === 'filter' && fields) {
-      const name = node.props.name ?? node.props.action;
+    if (fields && (node.component_type === 'filter' || node.component_type === 'input')) {
+      const name = node.component_type === 'input' ? node.props.name : node.props.name ?? node.props.action;
       if (fields.has(name)) errors.push({ path: `${nodePath}/props`, message: `Повторное имя поля формы: ${name}` });
       fields.add(name);
     }
     if ('nodes' in node) inspectFields(node.nodes, errors, `${nodePath}/nodes`, node.component_type === 'form' ? new Set() : fields);
+  });
+}
+
+// Ajv cannot compare sibling properties, so the input range is checked after structural validation.
+function inspectInputs(nodes: Node[], errors: Inspection['errors'], path = '/nodes') {
+  nodes.forEach((node, index) => {
+    if (node.component_type === 'input' && node.props.min !== undefined && node.props.max !== undefined &&
+      node.props.min > node.props.max) {
+      errors.push({ path: `${path}/${index}/props/max`, message: 'Минимум поля больше максимума' });
+    }
+    if ('nodes' in node) inspectInputs(node.nodes, errors, `${path}/${index}/nodes`);
   });
 }
 
@@ -138,6 +175,7 @@ export function inspectSchema(value: unknown): Inspection {
   if (validate(value)) {
     const errors: Inspection['errors'] = [];
     inspectFields(value.nodes, errors);
+    inspectInputs(value.nodes, errors);
     inspectGraphs(value.nodes, errors);
     return { valid: errors.length === 0, errors };
   }

@@ -10,6 +10,9 @@ export function demoSchema(appId: string, title: string): UISchema {
     { component_type: 'chart', props: { title: 'Пример диаграммы', values: [{ label: 'А', value: 3 }, { label: 'Б', value: 5 }] } },
     { component_type: 'form', props: { label: 'Вернуть итог', action: 'submit' }, nodes: [
       { component_type: 'filter', props: { label: 'Статус', options: ['Все', 'Готово'], action: 'filter' } },
+      { component_type: 'input', props: {
+        label: 'Комментарий', name: 'comment', type: 'text', placeholder: 'Кратко опишите итог', required: true,
+      } },
     ] },
     { component_type: 'timeline', props: { items: [{ date: 'Этап 1', text: 'Запрос из чата' }, { date: 'Этап 2', text: 'Проверка и отображение схемы' }] } },
   ];
