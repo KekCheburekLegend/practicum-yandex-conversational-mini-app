@@ -343,9 +343,11 @@ export function projectPlannerAction(
 }
 
 /**
- * Confirms or rejects a planner action. The current planner `Decision` model
- * accepts only `{ decision }`; `expectedVersion` is optional and is sent only
- * when supplied (future/backport compatibility with the research board).
+ * Confirms or rejects a planner action.
+ *
+ * The current planner `Decision` model requires `expected_version`; the UI
+ * always passes `session.state_version`. The parameter stays optional here so
+ * older/alternate backend builds that accepted only `{ decision }` still work.
  */
 export function confirmProjectPlanner(
   id: string,

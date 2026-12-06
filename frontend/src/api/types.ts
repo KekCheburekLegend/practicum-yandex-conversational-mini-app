@@ -297,8 +297,16 @@ export interface Plan {
   [key: string]: unknown;
 }
 
+/** Fixtures exposed by `fixtures/project-planner/` and accepted by the backend. */
+export type ProjectPlannerFixture =
+  | 'web-release'
+  | 'sprint-clean'
+  | 'deadline-conflict'
+  | 'cycle-conflict'
+  | 'overlap-conflict';
+
 export type PlannerInput =
-  | { kind: 'fixture'; fixture: 'web-release' | 'sprint-clean' }
+  | { kind: 'fixture'; fixture: ProjectPlannerFixture }
   | { kind: 'structured'; plan: Plan };
 
 /** POST /api/project-planner/sessions body (backend `Launch`). */
@@ -316,7 +324,21 @@ export type PlannerOperation =
   | { action: 'bulk_shift_durations'; task_ids: string[]; delta_days: number }
   | { action: 'export' };
 
-export type PlannerSession = SessionResponse<StateEnvelope<Plan>>;
+/**
+ * Pending/resolved confirmation returned by the planner action endpoint.
+ *
+ * Critical actions answer with `202` and the *current* state version plus this
+ * object; approving an `export` adds an `export` envelope to the result.
+ */
+export interface ProjectPlannerConfirmation extends Confirmation {
+  id: string;
+  status?: 'pending' | 'executed' | 'rejected' | 'stale';
+  expected_version?: number;
+  operation?: PlannerOperation;
+  export?: StateEnvelope<Plan>;
+}
+
+export type PlannerSession = SessionResponse<StateEnvelope<Plan>, ProjectPlannerConfirmation>;
 
 /** Alias kept for call sites that prefer the full app name. */
 export type ProjectPlannerSession = PlannerSession;

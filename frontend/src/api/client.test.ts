@@ -284,11 +284,19 @@ describe('data explorer', () => {
 });
 
 describe('project planner', () => {
-  it('creates a fixture session with the backend Launch shape', async () => {
+  const fixtures = [
+    'web-release',
+    'sprint-clean',
+    'deadline-conflict',
+    'cycle-conflict',
+    'overlap-conflict',
+  ] as const;
+
+  it.each(fixtures)('creates the %s fixture session with the backend Launch shape', async (fixture) => {
     fetchMock.mockResolvedValueOnce(jsonResponse({}));
     const launch = {
       conversation_id: 'conv-1',
-      input: { kind: 'fixture' as const, fixture: 'web-release' as const },
+      input: { kind: 'fixture' as const, fixture },
     };
 
     await createProjectPlannerSession(launch);
