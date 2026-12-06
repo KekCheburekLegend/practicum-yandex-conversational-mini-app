@@ -24,7 +24,8 @@
 .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 24px; border-bottom: 1px solid var(--border); }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .tabs button { font-size: 12px; }
-.demo { color: var(--muted); font-size: 11px; }
+.demo { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.demoOffline { padding: 3px 8px; color: var(--text); border: 1px solid var(--border); border-radius: 999px; background: color-mix(in srgb, #ef4444 12%, var(--surface)); }
 .workspace { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr); flex: 1; min-height: 0; }
 .chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .messages { flex: 1; min-height: 0; overflow-y: auto; padding: 30px 26px; }
@@ -41,6 +42,22 @@
 .message p { font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
 .message button { font-size: 12px; }
 .userMessage { border-left: 3px solid var(--accent); }
+.selectedMessage { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.routeMeta { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 10px; color: var(--muted); font-size: 10px; }
+.routeStatus { padding: 2px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); letter-spacing: .04em; }
+.launchCard { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding: 12px; border: 1px dashed var(--border); border-radius: 10px; }
+.launchCard > div { display: grid; gap: 3px; }
+.launchCard span { color: var(--muted); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
+.launchCard strong { font-size: 13px; }
+.shell .launchButton { color: #fff; background: var(--accent); border-color: transparent; }
+.candidates { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.candidates button { font-size: 12px; }
+.handoffDetails { margin-top: 14px; color: var(--muted); font-size: 11px; }
+.handoffDetails summary { cursor: pointer; }
+.handoffDetails pre { max-height: 260px; overflow: auto; padding: 12px; color: var(--text); background: color-mix(in srgb, var(--surface) 65%, var(--bg)); border: 1px solid var(--border); border-radius: 8px; font-size: 10px; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; padding: 10px 12px; color: var(--muted); background: color-mix(in srgb, var(--surface) 68%, transparent); border: 1px solid var(--border); border-radius: 9px; font-size: 11px; line-height: 1.6; }
+.notice button { padding: 5px 9px; font-size: 11px; }
+.appPanel .notice { margin-top: 16px; }
 .composer { margin: 0 24px 16px; }
 .composer label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 9px; }
 .composer > div { display: flex; align-items: flex-end; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
@@ -50,6 +67,14 @@
 .appPanel { border-left: 1px solid var(--border); padding: 28px; overflow-y: auto; background: color-mix(in srgb, var(--surface) 35%, var(--bg)); }
 .panelHeading { display: flex; justify-content: space-between; font-size: 9px; letter-spacing: .12em; color: var(--muted); }
 .appPanel h2 { font-size: 21px; margin-top: 28px; }
+.inspectPanel { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
+.inspectPanel summary { cursor: pointer; letter-spacing: .08em; text-transform: uppercase; }
+.inspectGrid { display: grid; gap: 0; margin: 12px 0 0; }
+.inspectGrid div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.inspectGrid dt { color: var(--muted); }
+.inspectGrid dd { margin: 0; color: var(--text); text-align: right; overflow-wrap: anywhere; }
+.inspectErrors { margin: 10px 0 0; padding-left: 18px; color: #ef4444; line-height: 1.6; }
+.inspectPanel pre { max-height: 240px; overflow: auto; margin: 12px 0 0; padding: 10px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 10px; }
 .placeholder { border: 1px dashed var(--border); border-radius: 16px; padding: 34px 24px; margin-top: 35px; text-align: center; }
 .placeholder > span { font-size: 36px; color: var(--accent); }
 .placeholder h3 { font-size: 14px; }

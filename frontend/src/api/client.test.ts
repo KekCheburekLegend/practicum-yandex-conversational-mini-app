@@ -23,6 +23,7 @@ import {
   projectPlannerAction,
   researchBoardAction,
   routeMessage,
+  runtimeHandoff,
   saveDataExplorerConfig,
 } from './client';
 
@@ -127,15 +128,82 @@ describe('auth and chat', () => {
     expect(lastCall().url).toBe(`${API_BASE_URL}/api/v1/inspect/42`);
   });
 
-  it('uses the planned conversation routes and surfaces their 404', async () => {
+  it('lists conversations and surfaces a 404 for callers to handle', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'Not Found' }, 404));
 
     await expect(listConversations()).rejects.toMatchObject({ status: 404, detail: 'Not Found' });
     expect(lastCall().url).toBe(`${API_BASE_URL}/api/v1/conversations`);
 
-    fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'conv-1', title: 'План', messages: [] }));
-    await expect(getConversationHistory('conv-1')).resolves.toMatchObject({ id: 'conv-1' });
-    expect(lastCall().url).toBe(`${API_BASE_URL}/api/v1/conversations/conv-1`);
+    const summaries = [{ id: 'conv-1', title: 'План', active_session_id: 'sess-1' }];
+    fetchMock.mockResolvedValueOnce(jsonResponse({ conversations: summaries }));
+    await expect(listConversations()).resolves.toEqual(summaries);
+  });
+
+  it('normalizes the runtime conversation history envelope', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      conversation: { id: 'conv-1', title: 'План' },
+      messages: [{
+        message_id: 7,
+        role: 'user',
+        content: 'Построй план',
+        inspect: {
+          route_trace_id: 11,
+          status: 'matched',
+          selected_app: 'project-planner',
+          confidence: 0.91,
+          latency_ms: 12,
+        },
+      }],
+      sessions: [{
+        session_id: 'sess-1',
+        app_id: 'project-planner',
+        current_version: 2,
+        status: 'active',
+      }],
+    }));
+
+    const history = await getConversationHistory('conv-1');
+
+    expect(lastCall().url).toBe(`${API_BASE_URL}/api/v1/conversations/conv-1/history`);
+    expect(history).toMatchObject({
+      id: 'conv-1',
+      title: 'План',
+      active_session_id: 'sess-1',
+      sessions: [{ session_id: 'sess-1', app_id: 'project-planner' }],
+      messages: [{
+        id: 7,
+        message_id: 7,
+        conversation_id: 'conv-1',
+        role: 'user',
+        content: 'Построй план',
+        inspect: { selected_app: 'project-planner' },
+      }],
+    });
+  });
+
+  it('posts runtime handoff with app, session and optional version', async () => {
+    const response = {
+      app_id: 'project-planner',
+      session_id: 'sess-1',
+      conversation_id: 'conv-1',
+      state_version: 3,
+      message_id: 42,
+      result: { plan: 'ok' },
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(response));
+
+    const payload = {
+      app_id: 'project-planner',
+      session_id: 'sess-1',
+      version: 3,
+    };
+    await expect(runtimeHandoff(payload)).resolves.toEqual(response);
+
+    const { url, init } = lastCall();
+    expect(url).toBe(`${API_BASE_URL}/api/v1/runtime/handoff`);
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('content-type')).toBe('application/json');
+    expect(JSON.parse(String(init.body))).toEqual(payload);
   });
 });
 

@@ -3,8 +3,11 @@ import type {
   AppListResponse,
   AuditResponse,
   AuthResponse,
+  ChatMessage,
   ConfirmationDecision,
   ConversationHistory,
+  ConversationListResponse,
+  ConversationSessionSummary,
   ConversationSummary,
   DataExplorerConfiguration,
   DataExplorerFixture,
@@ -21,6 +24,8 @@ import type {
   ResearchBoardSession,
   RouteMessageInput,
   RouteResponse,
+  RuntimeHandoffInput,
+  RuntimeHandoffResponse,
   StateEnvelope,
   User,
 } from './types';
@@ -166,15 +171,76 @@ export function getInspect(traceId: string | number): Promise<unknown> {
 }
 
 /**
- * Conversation history routes are planned but not mounted on the current dev
- * backend. A 404 is surfaced as a normal `ApiError` for the caller to handle.
+ * Lists conversations owned by the current user. The runtime wraps the list in
+ * `{ conversations }`; a bare array is accepted for older/alternate builds.
  */
-export function listConversations(): Promise<ConversationSummary[]> {
-  return request<ConversationSummary[]>('/api/v1/conversations');
+export async function listConversations(): Promise<ConversationSummary[]> {
+  const response = await request<ConversationSummary[] | ConversationListResponse>(
+    '/api/v1/conversations',
+  );
+  if (Array.isArray(response)) return response;
+  if (response && Array.isArray(response.conversations)) return response.conversations;
+  throw new Error('Unexpected conversations response: expected ConversationSummary[]');
 }
 
-export function getConversationHistory(id: string): Promise<ConversationHistory> {
-  return request<ConversationHistory>(`/api/v1/conversations/${encodeURIComponent(id)}`);
+interface RawHistoryMessage {
+  id?: string | number;
+  message_id?: string | number;
+  conversation_id?: string;
+  role: ChatMessage['role'];
+  content: string;
+  dataset_id?: string | null;
+  app_session_id?: string | null;
+  state_version?: number | null;
+  handoff_payload?: unknown;
+  inspect?: ChatMessage['inspect'];
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+interface ConversationHistoryEnvelope {
+  conversation: { id: string; title: string };
+  messages: RawHistoryMessage[];
+  sessions?: ConversationSessionSummary[];
+}
+
+/**
+ * Loads one conversation with its messages and app sessions. The runtime
+ * returns `{ conversation, messages, sessions }`; the normalized result keeps
+ * the `ConversationHistory` shape used by the UI. A bare conversation payload
+ * is still accepted.
+ */
+export async function getConversationHistory(id: string): Promise<ConversationHistory> {
+  const response = await request<ConversationHistory | ConversationHistoryEnvelope>(
+    `/api/v1/conversations/${encodeURIComponent(id)}/history`,
+  );
+
+  if ('conversation' in response && response.conversation) {
+    const envelope = response as ConversationHistoryEnvelope;
+    const conversation = envelope.conversation;
+    const sessions = envelope.sessions ?? [];
+    return {
+      id: conversation.id,
+      title: conversation.title,
+      messages: envelope.messages.map((message, index) => ({
+        ...message,
+        id: message.id ?? message.message_id ?? index,
+        conversation_id: message.conversation_id ?? conversation.id,
+      })),
+      sessions,
+      active_session_id: sessions.at(-1)?.session_id ?? null,
+    };
+  }
+
+  return response as ConversationHistory;
+}
+
+/** Persists the current mini-app state as a studio message in its conversation. */
+export function runtimeHandoff(input: RuntimeHandoffInput): Promise<RuntimeHandoffResponse> {
+  return request<RuntimeHandoffResponse>('/api/v1/runtime/handoff', {
+    method: 'POST',
+    body: { ...input },
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -390,15 +456,20 @@ export function getResearchBoardAudit(id: string): Promise<AuditResponse> {
 /* Registry (endpoint planned, not mounted on dev)                           */
 /* -------------------------------------------------------------------------- */
 
+function normalizeAppInfo(app: AppInfo): AppInfo {
+  return {
+    ...app,
+    name: app.name ?? app.title ?? String(app.app_id),
+  };
+}
+
 /**
- * Fetches the app registry. The endpoint is not implemented yet, so this
- * currently throws `ApiError` (404). Callers should catch that and use a local
- * fallback until the registry is deployed. Both `AppInfo[]` and `{ apps }`
- * response envelopes are accepted.
+ * Fetches the app registry. Both `AppInfo[]` and `{ apps }` response envelopes
+ * are accepted; backend summaries expose `title`, normalized here into `name`.
  */
 export async function listApps(): Promise<AppInfo[]> {
   const response = await request<AppInfo[] | AppListResponse>('/api/v1/apps');
-  if (Array.isArray(response)) return response;
-  if (response && Array.isArray(response.apps)) return response.apps;
+  if (Array.isArray(response)) return response.map(normalizeAppInfo);
+  if (response && Array.isArray(response.apps)) return response.apps.map(normalizeAppInfo);
   throw new Error('Unexpected registry response: expected AppInfo[] or { apps: AppInfo[] }');
 }
