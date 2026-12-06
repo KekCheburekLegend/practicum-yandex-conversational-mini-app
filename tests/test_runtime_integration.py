@@ -146,3 +146,37 @@ def test_planner_handoff_persists_domain_result(api):
     studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
     assert len(studio_messages) == 1
     assert studio_messages[0]["handoff_payload"]["app_id"] == "project-planner"
+
+
+def test_research_board_handoff_persists_domain_result(api):
+    routed = api.post("/api/v1/chat/route", json={"query": "Собери research board"})
+    assert routed.status_code == 200
+    conversation_id = routed.json()["conversation_id"]
+
+    created = api.post(
+        "/api/research-board/sessions",
+        json={
+            "conversation_id": conversation_id,
+            "input": {"kind": "fixture", "fixture": "urban-trees"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    session_id = created.json()["state"]["session_id"]
+
+    handoff = api.post(
+        "/api/v1/runtime/handoff",
+        json={"app_id": "research-board", "session_id": session_id, "version": 1},
+    )
+    assert handoff.status_code == 200, handoff.text
+    body = handoff.json()
+    assert body["app_id"] == "research-board"
+    assert body["state_version"] == 1
+    assert {claim["id"] for claim in body["result"]["confirmed_claims"]} == {"summer-heat"}
+    assert {claim["id"] for claim in body["result"]["unsourced_claims"]} == {"maintenance"}
+    assert [link["id"] for link in body["result"]["unresolved_contradictions"]] == ["night-contradiction"]
+
+    history = api.get(f"/api/v1/conversations/{conversation_id}/history")
+    assert history.status_code == 200, history.text
+    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    assert len(studio_messages) == 1
+    assert studio_messages[0]["handoff_payload"]["app_id"] == "research-board"
