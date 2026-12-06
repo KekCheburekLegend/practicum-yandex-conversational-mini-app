@@ -138,20 +138,68 @@ export interface RouteResponse {
   [key: string]: unknown;
 }
 
-/**
- * Conversation endpoints are part of the planned Chat Shell contract but are
- * not mounted on the current dev backend (they may answer 404). The types
- * mirror the SQLAlchemy models so the UI can be built against them now.
- */
-export interface ConversationSummary {
-  id: string;
-  title: string;
+/* -------------------------------------------------------------------------- */
+/* Shared runtime handoff                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** POST /api/v1/runtime/handoff body. */
+export interface RuntimeHandoffInput {
+  app_id: AppId | string;
+  session_id: string;
+  version?: number;
+}
+
+/** Response of the shared runtime handoff endpoint. */
+export interface RuntimeHandoffResponse {
+  app_id?: string;
+  session_id?: string;
+  conversation_id?: string;
+  state_version?: number;
+  message_id?: string | number;
+  result?: unknown;
+  [key: string]: unknown;
+}
+
+/** Compact session reference attached to a conversation summary/history. */
+export interface ConversationSessionSummary {
+  session_id: string;
+  app_id: AppId | string;
+  current_version?: number;
+  status?: string;
   created_at?: string;
   [key: string]: unknown;
 }
 
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at?: string;
+  /** Last session launched in this conversation, if any. */
+  active_session_id?: string | null;
+  sessions?: ConversationSessionSummary[];
+  [key: string]: unknown;
+}
+
+/** GET /api/v1/conversations response envelope. */
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+}
+
+/** Trace fields embedded into history messages by the runtime. */
+export interface ConversationHistoryInspect {
+  route_trace_id?: number | null;
+  status?: string;
+  selected_app?: string | null;
+  confidence?: number | null;
+  reason?: string | null;
+  latency_ms?: number | null;
+  [key: string]: unknown;
+}
+
 export interface ChatMessage {
+  /** Canonical id; `getConversationHistory` normalizes `message_id` into it. */
   id: string | number;
+  message_id?: string | number;
   conversation_id: string;
   role: 'user' | 'assistant' | 'system' | string;
   content: string;
@@ -159,6 +207,7 @@ export interface ChatMessage {
   app_session_id?: string | null;
   state_version?: number | null;
   handoff_payload?: unknown;
+  inspect?: ConversationHistoryInspect | null;
   created_at?: string;
   [key: string]: unknown;
 }
@@ -364,13 +413,13 @@ export type ResearchBoardHandoff = HandoffResponse<StateEnvelope<ResearchBoard>>
 /* -------------------------------------------------------------------------- */
 
 /**
- * Registry endpoint (`GET /api/v1/apps`) does not exist on dev yet. `listApps`
- * throws `ApiError` with status 404 until it is mounted; callers should use a
- * local fallback list when that happens.
+ * Compact app metadata from `GET /api/v1/apps`. Backend manifest summaries use
+ * `title`; `name` is kept for local fallbacks and normalized by `listApps`.
  */
 export interface AppInfo {
   app_id: AppId | string;
-  name: string;
+  name?: string;
+  title?: string;
   description?: string;
   launch_endpoint?: string;
   [key: string]: unknown;
