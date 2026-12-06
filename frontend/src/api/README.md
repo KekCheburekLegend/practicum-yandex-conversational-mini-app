@@ -1,0 +1,104 @@
+# Frontend API client
+
+Typed `fetch` wrapper for the Chat Shell and mini-apps. It does not depend on
+React or on the renderer; UI code can import it from `src/api`.
+
+## Configuration
+
+The base URL defaults to `http://127.0.0.1:8000` and can be overridden at
+Vite start/build time, for example with `frontend/.env.local`:
+
+```dotenv
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+PowerShell one-liner: `$env:VITE_API_BASE_URL='http://localhost:8000'; npm run dev`.
+Restart the Vite dev server after changing the variable.
+
+Every request uses `credentials: 'include'`, so the backend auth cookie is sent
+with the request. Plain objects/arrays are serialized as JSON automatically;
+`FormData` is sent untouched so the browser can set the multipart boundary.
+
+## Usage
+
+```ts
+import {
+  ApiError,
+  guestLogin,
+  routeMessage,
+  createDataExplorerSessionFromFile,
+  getDataExplorerSession,
+  saveDataExplorerConfig,
+  handoffDataExplorer,
+} from './api';
+
+await guestLogin(); // POST /api/v1/auth/guest, returns User
+
+const route = await routeMessage({
+  query: 'Изучи продажи',
+  conversation_id: 'optional-existing-conversation',
+});
+const trace = await getInspect(route.route_trace_id);
+
+const session = await createDataExplorerSessionFromFile(file, route.conversation_id);
+const updated = await saveDataExplorerConfig(
+  session.state.session_id,
+  session.state.state_version,
+  { filters: [], group_by: null, what_if: null },
+);
+const handoff = await handoffDataExplorer(updated.state.session_id);
+
+try {
+  // ...
+} catch (error) {
+  if (error instanceof ApiError && error.status === 409) {
+    // error.detail contains the backend message; error.body the raw payload
+  }
+}
+```
+
+Other available groups:
+
+- Auth: `guestLogin`, `me`.
+- Chat: `routeMessage`, `getInspect`, `listConversations`, `getConversationHistory`.
+- Data Explorer: `createDataExplorerSessionFromFile`,
+  `createDataExplorerSessionFromFixture`, `getDataExplorerSession`,
+  `saveDataExplorerConfig`, `handoffDataExplorer`.
+- Project Planner: `createProjectPlannerSession`,
+  `getProjectPlannerSession`, `projectPlannerAction`, `confirmProjectPlanner`,
+  `handoffProjectPlanner`, `getProjectPlannerAudit`.
+- Research Board: `createResearchBoardSession`, `getResearchBoardSession`,
+  `researchBoardAction`, `confirmResearchBoard`, `handoffResearchBoard`,
+  `getResearchBoardAudit`.
+- Registry: `listApps`.
+
+## Backend contract notes
+
+- Mini-app routes intentionally use their real prefixes
+  (`/api/data-explorer/...`, `/api/project-planner/...`,
+  `/api/research-board/...`); auth and chat use `/api/v1/...`.
+- `guestLogin` unwraps the current `{ status, user }` response, but also
+  accepts a bare `User` if the backend is simplified later.
+- `listConversations` and `getConversationHistory` are typed for the planned
+  Chat Shell endpoints but are **not implemented on the current dev backend**;
+  they will currently reject with `ApiError` status 404.
+- `listApps` targets `GET /api/v1/apps`, which is also not mounted yet. It
+  throws `ApiError` 404 (it does not silently return `[]`); callers should catch
+  that and use a local fallback list. Both `AppInfo[]` and `{ apps: AppInfo[] }`
+  shapes are accepted.
+- Planner confirmation currently accepts only `{ decision }`; the optional
+  `expectedVersion` argument is sent only when supplied. Research Board
+  confirmation requires `expected_version` and enforces it server-side.
+- Session/state types are deliberately permissive (`[key: string]: unknown`)
+  while mini-app payloads evolve; `ui_schema` is returned as raw JSON and must
+  still be validated by the renderer.
+
+## Tests
+
+```sh
+npm test
+```
+
+`src/api/client.test.ts` mocks `fetch` and covers auth, JSON and multipart
+requests, query parameters, action/confirm/handoff/audit URLs and `ApiError`
+mapping.
