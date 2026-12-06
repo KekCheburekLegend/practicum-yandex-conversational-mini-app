@@ -1,5 +1,4 @@
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -9,6 +8,8 @@ from fastapi import Depends, Request
 from huggingface_hub import snapshot_download
 from tokenizers import Tokenizer
 
+from .protocol import RouteOutcome, RouterProtocol
+
 LABEL_TO_APP_ID = {
     "data_explorer": "data-explorer",
     "project_planner": "project-planner",
@@ -16,16 +17,11 @@ LABEL_TO_APP_ID = {
     "unknown": "unknown",
 }
 
+REQUIRED_ARTIFACTS = ("model_int8.onnx", "router_meta.json", "tokenizer.json")
 
-@dataclass
-class RouteOutcome:
-    status: str                 # "matched" | "manual_selection"
-    app_id: str | None
-    candidates: list[str]
-    confidence: float
-    scores: dict[str, float]
-    reason: str
-    model_version: str = "e5-small-attn-int8-hf"
+
+def _find_artifact(base: Path, name: str) -> Path | None:
+    return next(base.rglob(name), None)
 
 
 class OnnxE5Router:
@@ -42,8 +38,11 @@ class OnnxE5Router:
         self.threshold = threshold
         self.margin = margin
 
-        # 1. Скачиваем файлы из Hugging Face, если они ещё не закэшированы в base
-        if hf_repo_id and not any(base.rglob("model_int8.onnx")):
+        # 1. Скачиваем файлы из Hugging Face, если комплект ещё не закэширован в base.
+        #    Проверяем все три артефакта: частично скачанная папка не должна
+        #    блокировать повторную загрузку.
+        missing = [name for name in REQUIRED_ARTIFACTS if _find_artifact(base, name) is None]
+        if hf_repo_id and missing:
             base.mkdir(parents=True, exist_ok=True)
             snapshot_download(
                 repo_id=hf_repo_id,
@@ -53,9 +52,9 @@ class OnnxE5Router:
             )
 
         # 2. Рекурсивно находим скачанные файлы (даже если на HF они лежат во вложенной папке)
-        model_path = next(base.rglob("model_int8.onnx"), None)
-        meta_path = next(base.rglob("router_meta.json"), None)
-        tok_path = next(base.rglob("tokenizer.json"), None)
+        model_path = _find_artifact(base, "model_int8.onnx")
+        meta_path = _find_artifact(base, "router_meta.json")
+        tok_path = _find_artifact(base, "tokenizer.json")
 
         if not (model_path and meta_path and tok_path):
             found = [p.name for p in base.rglob("*") if p.is_file()]
@@ -149,8 +148,17 @@ class OnnxE5Router:
         )
 
 
-def get_router(request: Request) -> OnnxE5Router:
+def get_router(request: Request) -> RouterProtocol:
     return request.app.state.router
 
 
-RouterDep = Annotated[OnnxE5Router, Depends(get_router)]
+RouterDep = Annotated[RouterProtocol, Depends(get_router)]
+
+__all__ = [
+    "LABEL_TO_APP_ID",
+    "OnnxE5Router",
+    "RouteOutcome",
+    "RouterDep",
+    "RouterProtocol",
+    "get_router",
+]

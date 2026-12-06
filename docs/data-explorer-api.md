@@ -16,7 +16,14 @@ python -m alembic -c backend/alembic.ini upgrade head
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Если `.env` уже настроен, используйте его. В Swagger на `http://127.0.0.1:8000/docs` есть группа **Data Explorer**. Общему серверу нужны артефакты ONNX-маршрутизатора. При первом запуске сервер загружает их из `HF_ROUTER_REPO`, если они отсутствуют в `ONNX_ARTIFACT_DIR`.
+Если `.env` уже настроен, используйте его. По умолчанию `USE_S3=false`, поэтому исходные байты хранятся в PostgreSQL и S3 не требуется. Для дополнительного объектного хранилища RustFS запустите профиль и включите S3 в `.env`:
+
+```powershell
+docker compose --profile object-storage up -d --wait
+# В .env: USE_S3=true
+```
+
+В Swagger на `http://127.0.0.1:8000/docs` есть группа **Data Explorer**. По умолчанию `ROUTER_BACKEND=auto`: сервер запускается без сети и использует офлайн-роутер, если в `ONNX_ARTIFACT_DIR` нет полного комплекта артефактов. ONNX включается автоматически только при наличии `model_int8.onnx`, `router_meta.json` и `tokenizer.json`; для явной загрузки из `HF_ROUTER_REPO` задайте `ROUTER_BACKEND=onnx` и `ROUTER_ALLOW_DOWNLOAD=true`. Подробности — в [router.md](router.md).
 
 Для интеграционных тестов направьте `POSTGRES_*` в отдельную тестовую базу, примените миграции, установите `requirements-dev.txt` и выполните `$env:EXPLORER_INTEGRATION_TESTS = '1'`, затем `python -m pytest -q`. Тесты используют общий FastAPI и PostgreSQL, а предсказание ONNX заменяют фиксированным результатом.
 
