@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import get_db
-from core.security import CurrentUserDep, verify_conversation_access
+from core.security import CurrentUserDep, ensure_conversation_access, verify_conversation_access
 from explorer.analysis import InvalidConfiguration
 from explorer.dataset import InvalidDataset, MAX_BYTES, parse_dataset
 from explorer.models import Configuration, SaveState
@@ -141,7 +141,7 @@ async def create(
         raise HTTPException(422, "Передайте только один источник данных: file, filename или fixture")
 
     if conversation_id is not None:
-        await verify_conversation_access(conversation_id, user, store.db)
+        await ensure_conversation_access(conversation_id, user, store.db)
 
     if file is not None:
         # Current multipart contract: POST with a `file` form field.

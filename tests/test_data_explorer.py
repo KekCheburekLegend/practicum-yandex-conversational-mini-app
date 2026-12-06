@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import os
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -141,6 +142,17 @@ def test_multipart_rejects_unsupported_content_type(api):
     response = api.post(SESSIONS, files={"file": ("a.csv", b"a\n1\n", "application/x-msdownload")})
     assert response.status_code == 415
     assert response.json()["detail"]
+
+
+def test_direct_launch_creates_client_generated_conversation(api):
+    conversation_id = str(uuid.uuid4())
+    created = api.post(SESSIONS, params={
+        "fixture": "sales.csv",
+        "conversation_id": conversation_id,
+    })
+    assert created.status_code == 201, created.text
+    assert created.json()["state"]["conversation_id"] == conversation_id
+    assert api.get(f"/api/v1/conversations/{conversation_id}/history").status_code == 200
 
 
 def test_concurrent_updates_and_conversation_permissions(api):
