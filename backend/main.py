@@ -10,26 +10,27 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import select, desc
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from models.tables import AppSession
 
 from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
 from core.security import CurrentUserDep, verify_conversation_access
 from explorer.app import router as explorer_router
-from models.tables import Conversation, Dataset, Message, RouteTrace
+from models.tables import AppSession, Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
+from project_planner.storage import Conflict as PlannerConflict, NotFound as PlannerNotFound
 from research_board.app import router as board_router
 from research_board.board import InvalidAction as BoardInvalidAction
-
+from research_board.storage import Conflict as BoardConflict, NotFound as BoardNotFound
 from router.neural import OnnxE5Router, RouterDep
+from services.storage_s3 import S3Dep
 
 ONNX_DIR = Path(os.getenv("ONNX_ARTIFACT_DIR", str(BASE_DIR / "artifacts" / "e5_small_onnx_int8")))
 
@@ -87,6 +88,15 @@ async def route_chat_message(
         router: RouterDep,
         current_user: CurrentUserDep,
 ):
+    launch_endpoints = {
+        "data-explorer": "/api/data-explorer/sessions",
+        "research-board": "/api/research-board/sessions",
+        "project-planner": "/api/project-planner/sessions",
+    }
+
+    if payload.manual_app_id and payload.manual_app_id not in launch_endpoints:
+        raise HTTPException(status_code=422, detail=f"Неизвестный manual_app_id: '{payload.manual_app_id}'")
+
     t0 = time.perf_counter()
     outcome = await asyncio.to_thread(
         router.route,
@@ -111,7 +121,12 @@ async def route_chat_message(
 
         valid_dataset_id = None
         if payload.dataset_id:
-            d_res = await db.execute(select(Dataset).where(Dataset.id == payload.dataset_id))
+            d_res = await db.execute(
+                select(Dataset).where(
+                    Dataset.id == payload.dataset_id,
+                    Dataset.conversation_id == conv.id,
+                )
+            )
             if d_res.scalar_one_or_none():
                 valid_dataset_id = payload.dataset_id
 
@@ -138,12 +153,6 @@ async def route_chat_message(
         db.add(trace)
         await db.commit()
         await db.refresh(trace)
-
-        launch_endpoints = {
-            "data-explorer": "/api/data-explorer/sessions",
-            "research-board": "/api/research-board/sessions",
-            "project-planner": "/api/project-planner/sessions",
-        }
 
         return {
             "conversation_id": conv.id,
@@ -175,7 +184,10 @@ async def get_inspect_trace(
         raise HTTPException(status_code=404, detail="Запись Inspect не найдена")
 
     msg_res = await db.execute(select(Message).where(Message.id == trace.message_id))
-    msg = msg_res.scalar_one()
+    # ИСПРАВЛЕНО: scalar_one() бросал NoResultFound (500) при битой ссылке.
+    msg = msg_res.scalar_one_or_none()
+    if msg is None:
+        raise HTTPException(status_code=404, detail="Сообщение для записи Inspect не найдено")
     await verify_conversation_access(msg.conversation_id, current_user, db)
     return trace
 
@@ -186,21 +198,33 @@ async def list_user_conversations(
         db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(
-        select(Conversation)
+        select(Conversation, AppSession)
+        .outerjoin(AppSession, AppSession.conversation_id == Conversation.id)
         .where(Conversation.user_id == current_user.id)
-        .order_by(desc(Conversation.created_at))
+        .order_by(desc(Conversation.created_at), AppSession.created_at.asc())
     )
-    conversations = res.scalars().all()
-    return {
-        "conversations": [
-            {
-                "id": c.id,
-                "title": c.title,
-                "created_at": c.created_at,
+
+    grouped: dict[str, dict] = {}
+    for conv, sess in res.all():
+        if conv.id not in grouped:
+            grouped[conv.id] = {
+                "id": conv.id,
+                "title": getattr(conv, "title", None) or f"Диалог {conv.id[:8]}",
+                "created_at": conv.created_at,
+                "active_session_id": None,
+                "sessions": [],
             }
-            for c in conversations
-        ]
-    }
+        if sess is not None:
+            grouped[conv.id]["active_session_id"] = sess.id
+            grouped[conv.id]["sessions"].append(
+                {
+                    "session_id": sess.id,
+                    "app_id": sess.app_id,
+                    "current_version": sess.current_version,
+                }
+            )
+
+    return {"conversations": list(grouped.values())}
 
 
 @app.get("/api/v1/conversations/{conversation_id}/history")
@@ -238,7 +262,6 @@ async def get_conversation_history(
         for msg, trace in msg_res.all()
     ]
 
-    # 2. Все запущенные мини-приложения в этом диалоге
     sess_res = await db.execute(
         select(AppSession)
         .where(AppSession.conversation_id == conv.id)
@@ -248,7 +271,6 @@ async def get_conversation_history(
         {
             "session_id": s.id,
             "app_id": s.app_id,
-            "title": s.title,
             "current_version": s.current_version,
             "created_at": s.created_at,
         }
@@ -262,27 +284,115 @@ async def get_conversation_history(
     }
 
 
+@app.delete("/api/v1/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(
+        conversation_id: str,
+        current_user: CurrentUserDep,
+        s3: S3Dep,
+        db: AsyncSession = Depends(get_db),
+):
+    conv = await verify_conversation_access(conversation_id, current_user, db)
+
+    # 1. Собираем s3_key файлов этого диалога до каскадного удаления
+    keys_res = await db.execute(
+        select(Dataset.s3_key).where(
+            Dataset.conversation_id == conv.id,
+            Dataset.s3_key.is_not(None),
+        )
+    )
+    candidate_keys = {row[0] for row in keys_res.all()}
+
+    await db.delete(conv)
+    await db.commit()
+
+    # 2. Удаляем из S3 только те файлы, на которые больше нет ссылок в других диалогах
+    for key in candidate_keys:
+        ref_count = await db.scalar(
+            select(func.count()).select_from(Dataset).where(Dataset.s3_key == key)
+        )
+        if ref_count == 0:
+            await s3.delete_file(key)
+
+    # ИСПРАВЛЕНО: явный Response(204) вместо неявного None.
+    return Response(status_code=204)
+
+
 app.include_router(auth_router)
 app.include_router(planner_router)
 app.include_router(explorer_router)
 app.include_router(board_router)
 
 
+@app.exception_handler(PlannerNotFound)
+@app.exception_handler(BoardNotFound)
 @app.exception_handler(StoreNotFound)
-async def not_found_handler(_, exc: StoreNotFound):
+async def not_found_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=404)
 
 
+@app.exception_handler(PlannerConflict)
+@app.exception_handler(BoardConflict)
 @app.exception_handler(StoreConflict)
-async def conflict_handler(_, exc: StoreConflict):
+async def conflict_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 @app.exception_handler(PlannerInvalidAction)
+@app.exception_handler(BoardInvalidAction)
 async def invalid_action_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=422)
 
 
+@app.delete("/api/v1/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(
+        conversation_id: str,
+        current_user: CurrentUserDep,
+        s3: S3Dep,
+        db: AsyncSession = Depends(get_db),
+):
+    conv = await verify_conversation_access(conversation_id, current_user, db)
+
+    # 1. Собираем s3_key файлов этого диалога до каскадного удаления
+    keys_res = await db.execute(
+        select(Dataset.s3_key).where(
+            Dataset.conversation_id == conv.id,
+            Dataset.s3_key.is_not(None),
+        )
+    )
+    candidate_keys = {row[0] for row in keys_res.all()}
+
+    await db.delete(conv)
+    await db.commit()
+
+    for key in candidate_keys:
+        ref_count = await db.scalar(
+            select(func.count()).select_from(Dataset).where(Dataset.s3_key == key)
+        )
+        if ref_count == 0:
+            await s3.delete_file(key)
+
+
+app.include_router(auth_router)
+app.include_router(planner_router)
+app.include_router(explorer_router)
+app.include_router(board_router)
+
+
+@app.exception_handler(PlannerNotFound)
+@app.exception_handler(BoardNotFound)
+@app.exception_handler(StoreNotFound)
+async def not_found_handler(_, exc: Exception):
+    return JSONResponse({"detail": str(exc)}, status_code=404)
+
+
+@app.exception_handler(PlannerConflict)
+@app.exception_handler(BoardConflict)
+@app.exception_handler(StoreConflict)
+async def conflict_handler(_, exc: Exception):
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+@app.exception_handler(PlannerInvalidAction)
 @app.exception_handler(BoardInvalidAction)
 async def invalid_action_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=422)

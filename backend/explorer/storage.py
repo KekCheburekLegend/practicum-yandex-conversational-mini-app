@@ -17,6 +17,9 @@ class ExplorerStore(BaseAppStore):
             "aggregates": calculate(dataset, config),
         }
 
+    def build_ui(self, payload: dict) -> dict:
+        return {}
+
     async def create(self, user_id: str, conversation_id: str | None,
                      filename: str, raw: bytes, parsed: dict,
                      s3_bucket: str | None = None, s3_key: str | None = None,
@@ -119,7 +122,7 @@ class ExplorerStore(BaseAppStore):
             approved=approved,
             apply_approved_operation=apply_approved,
         )
-        if approved and result.get("result", {}).get("reset"):
+        if approved and result.get("reset"):
             state_row.ui_schema = make_ui_schema(
                 dataset.parsed_dataset, Configuration(), state_row.payload["aggregates"]
             )

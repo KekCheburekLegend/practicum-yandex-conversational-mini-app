@@ -218,3 +218,4 @@ class ActionRequest(Model):
 
 class Decision(Model):
     decision: Literal["approve", "reject"]
+    expected_version: Version

@@ -66,7 +66,7 @@ class BoardStore(BaseAppStore):
         return self._to_envelope(session_row, state_row), session_row.conversation_id
 
     async def apply(
-        self, session_id: str, user_id: str, request: ActionRequest
+            self, session_id: str, user_id: str, request: ActionRequest
     ) -> tuple[StateEnvelope, dict | None]:
         op = request.operation
 
@@ -74,10 +74,13 @@ class BoardStore(BaseAppStore):
             if op.action == "export":
                 return current_payload
             try:
-                updated = apply_operation(Board.model_validate(current_payload), op)
+                updated = apply_operation(Plan.model_validate(current_payload), op)
                 return updated.model_dump(mode="json")
             except ValidationError as exc:
-                raise InvalidAction(exc.errors(include_input=False, include_url=False)[0]["msg"]) from exc
+                # ИСПРАВЛЕНО: errors() возвращает список, а не dict.
+                raise InvalidAction(
+                    exc.errors(include_input=False, include_url=False)[0]["msg"]
+                ) from exc
 
         session_row, state_row, confirmation = await self.commit_action(
             session_id=session_id,

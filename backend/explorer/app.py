@@ -2,15 +2,20 @@ from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import Path as FastApiPath
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.base_storage import StoreConflict, StoreNotFound
 from core.database import get_db
 from core.security import CurrentUserDep, verify_conversation_access
 from explorer.analysis import InvalidConfiguration
 from explorer.dataset import InvalidDataset, MAX_BYTES, parse_dataset
-from explorer.models import SaveState
+from explorer.models import Configuration, SaveState
 from explorer.storage import ExplorerStore
+from explorer.ui import make_ui_schema
 from models.tables import AppSession, Dataset, StateVersion
 from services.storage_s3 import S3Dep
 
@@ -99,6 +104,14 @@ async def _read_and_validate_upload(upload: UploadFile) -> tuple[str, str, bytes
     return safe_name, ext, raw
 
 
+async def _cleanup_unreferenced_s3(db: AsyncSession, s3: S3Dep, s3_key: str) -> None:
+    ref_count = await db.scalar(
+        select(func.count()).select_from(Dataset).where(Dataset.s3_key == s3_key)
+    )
+    if ref_count == 0:
+        await s3.delete_file(s3_key)
+
+
 @router.post("", status_code=201)
 async def create(
         store: StoreDep,
@@ -145,10 +158,11 @@ async def create(
         )
         return view(session, state, dataset)
     except (InvalidDataset, InvalidConfiguration) as exc:
-        await s3.delete_file(s3_key)
+        # ИСПРАВЛЕНО: удаляем только если на ключ нет других ссылок (s3_key детерминирован).
+        await _cleanup_unreferenced_s3(store.db, s3, s3_key)
         raise HTTPException(422, str(exc)) from exc
     except Exception:
-        await s3.delete_file(s3_key)
+        await _cleanup_unreferenced_s3(store.db, s3, s3_key)
         raise
 
 
@@ -164,6 +178,9 @@ async def save(session_id: str, update: SaveState, store: StoreDep, user: Curren
         session, state = await store.save(session, dataset, user.id, update)
     except InvalidConfiguration as exc:
         raise HTTPException(422, str(exc)) from exc
+    # ИСПРАВЛЕНО: StoreConflict → 409 вместо 500.
+    except StoreConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     return view(session, state, dataset)
 
 
@@ -174,6 +191,12 @@ class CriticalActionRequest(BaseModel):
 
 class DecisionRequest(BaseModel):
     decision: Literal["approve", "reject"]
+    # ИСПРАВЛЕНО: клиент передаёт ожидаемую версию, конфликт ловится до decide.
+    expected_version: int = Field(ge=1)
+
+
+class RollbackRequest(BaseModel):
+    expected_version: int = Field(ge=1)
 
 
 @router.post("/{session_id}/actions")
@@ -185,12 +208,15 @@ async def request_action(
         user: CurrentUserDep,
 ):
     session, _, dataset = await load_owned(store, user, session_id, None)
-    session, state, confirmation = await store.request_critical_action(
-        session=session,
-        user_id=user.id,
-        expected_version=action_in.expected_version,
-        action_name=action_in.action,
-    )
+    try:
+        session, state, confirmation = await store.request_critical_action(
+            session=session,
+            user_id=user.id,
+            expected_version=action_in.expected_version,
+            action_name=action_in.action,
+        )
+    except StoreConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     result = view(session, state, dataset)
     if confirmation is not None:
         response.status_code = 202
@@ -206,14 +232,29 @@ async def confirm(
         store: StoreDep,
         user: CurrentUserDep,
 ):
-    session, _, dataset = await load_owned(store, user, session_id, None)
-    session, state, confirmation = await store.decide(
-        session=session,
-        dataset=dataset,
-        confirmation_id=confirmation_id,
-        approved=(decision_in.decision == "approve"),
-    )
-    return {**view(session, state, dataset), "confirmation": confirmation}
+    session, current_state, dataset = await load_owned(store, user, session_id, None)
+    # ИСПРАВЛЕНО: явная проверка версии до decide.
+    if current_state.state_version != decision_in.expected_version:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Конфликт версий: ожидалась {decision_in.expected_version}, текущая {current_state.state_version}",
+        )
+
+    try:
+        session, state, confirmation = await store.decide(
+            session=session,
+            dataset=dataset,
+            confirmation_id=confirmation_id,
+            approved=(decision_in.decision == "approve"),
+        )
+    except StoreConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except StoreNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    # Перезагружаем датасет по актуальной сессии — защита на будущее.
+    dataset_row = await store.dataset_for(session)
+    return {**view(session, state, dataset_row), "confirmation": confirmation}
 
 
 @router.get("/{session_id}/handoff")
@@ -226,3 +267,40 @@ async def get_audit(session_id: str, store: StoreDep, user: CurrentUserDep):
     session, _ = await store.get_session_state(session_id)
     await verify_conversation_access(session.conversation_id, user, store.db)
     return {"events": await store.get_audit_events(session_id)}
+
+
+# ИСПРАВЛЕНО: добавлен rollback-эндпоинт (был только в planner/board).
+@router.post("/{session_id}/rollback/{version}")
+async def rollback(
+        session_id: str,
+        version: Annotated[int, FastApiPath(ge=1, le=2 ** 31 - 1)],
+        rollback_in: RollbackRequest,
+        store: StoreDep,
+        user: CurrentUserDep,
+):
+    session, current_state, dataset = await load_owned(store, user, session_id, None)
+    if current_state.state_version != rollback_in.expected_version:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Конфликт версий: ожидалась {rollback_in.expected_version}, текущая {current_state.state_version}",
+        )
+
+    parsed = dataset.parsed_dataset
+    try:
+        session_row, state_row = await store.rollback_to_version(
+            session_id=session.id,
+            target_version=version,
+            user_id=user.id,
+            expected_version=rollback_in.expected_version,
+            build_ui=lambda payload: make_ui_schema(
+                parsed,
+                Configuration.model_validate(payload["configuration"]),
+                payload["aggregates"],
+            ),
+        )
+    except StoreConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except StoreNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    return view(session_row, state_row, dataset)

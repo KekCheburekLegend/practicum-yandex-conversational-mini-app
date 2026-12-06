@@ -18,8 +18,6 @@ class StoreConflict(Exception):
 
 
 class BaseAppStore:
-    """Базовый репозиторий для mini-app с внедрением AsyncSession через Dependency Injection."""
-
     app_id: str
     app_version: str = "1.0.0"
     state_schema_version: str = "1.0"
@@ -177,6 +175,8 @@ class BaseAppStore:
             approved: bool,
             apply_approved_operation: Callable[
                 [dict[str, Any], dict[str, Any]], tuple[dict[str, Any], dict[str, Any] | None]],
+            *,
+            build_ui: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> tuple[AppSession, StateVersion, dict[str, Any]]:
         if not confirmation_id.isdigit():
             raise StoreNotFound("Confirmation not found")
@@ -226,7 +226,7 @@ class BaseAppStore:
                 app_session_id=session_id,
                 state_version=new_ver,
                 action_name=audit_row.operation_type,
-                ui_schema=self.build_ui(next_payload),
+                ui_schema=(build_ui or self.build_ui)(next_payload),
                 payload=next_payload,
             )
             session_row.current_version = new_ver
@@ -266,3 +266,51 @@ class BaseAppStore:
             }
             for e in res.scalars().all()
         ]
+
+    async def rollback_to_version(
+            self,
+            session_id: str,
+            target_version: int,
+            user_id: str,
+            expected_version: int | None = None,
+            build_ui: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> tuple[AppSession, StateVersion]:
+        session, current_state = await self._load_locked_current(session_id)
+
+        if expected_version is not None and session.current_version != expected_version:
+            raise StoreConflict("State version changed. Load the current state and retry.")
+
+        v_res = await self.db.execute(
+            select(StateVersion).where(
+                StateVersion.app_session_id == session_id,
+                StateVersion.state_version == target_version,
+            )
+        )
+        target_state = v_res.scalar_one_or_none()
+        if target_state is None:
+            raise StoreNotFound("State version not found")
+
+        if target_version == session.current_version:
+            return session, current_state
+
+        new_version = session.current_version + 1
+        restored_payload = dict(target_state.payload)
+        restored_ui = (
+            build_ui(restored_payload)
+            if build_ui is not None
+            else dict(target_state.ui_schema)
+        )
+
+        new_state = StateVersion(
+            app_session_id=session.id,
+            state_version=new_version,
+            action_name=f"rollback_to_v{target_version}",
+            payload=restored_payload,
+            ui_schema=restored_ui,
+        )
+        session.current_version = new_version
+        self.db.add(new_state)
+        await self.db.commit()
+        await self.db.refresh(session)
+        await self.db.refresh(new_state)
+        return session, new_state
