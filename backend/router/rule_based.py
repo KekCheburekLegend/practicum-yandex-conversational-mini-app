@@ -154,7 +154,7 @@ DATA_EXPLORER_RULES = (
     _rules(
         DATA_EXPLORER,
         "sales_metrics",
-        2.0,
+        2.5,
         r"\bпродаж\w*",
         r"\bsales?\b",
         r"\bвыручк\w*",
