@@ -8,6 +8,11 @@ export type Node =
   | { component_type: 'filter'; props: { label: string; options: string[]; action: string; name?: string } }
   | { component_type: 'form'; props: { label: string; action: string }; nodes: Node[] }
   | { component_type: 'timeline'; props: { items: { date: string; text: string }[] } }
+  | { component_type: 'graph'; props: {
+      title?: string;
+      nodes: { id: string; label: string; x?: number; y?: number; critical?: boolean; conflict?: boolean }[];
+      edges: { from: string; to: string; label?: string }[];
+    } }
   | { component_type: 'source-link'; props: { label: string; href: string } };
 export type UISchema = { schema_version: '1.0'; app_id: string; nodes: Node[] };
 export type Inspection = { valid: boolean; errors: { path: string; message: string }[] };
@@ -15,6 +20,25 @@ const text = { type: 'string', maxLength: 10000 };
 const identifier = { type: 'string', minLength: 1, maxLength: 100, pattern: '^[a-zA-Z0-9_.-]+$' };
 const stringList = { type: 'array', maxItems: 100, items: text };
 const children = { type: 'array', maxItems: 100, items: { $ref: '#/$defs/node' } };
+const graphNode = {
+  type: 'object', additionalProperties: false, required: ['id', 'label'],
+  properties: {
+    id: { type: 'string', minLength: 1, maxLength: 100 },
+    label: { type: 'string', minLength: 1, maxLength: 200 },
+    x: { type: 'number', minimum: 0, maximum: 10000 },
+    y: { type: 'number', minimum: 0, maximum: 10000 },
+    critical: { type: 'boolean' },
+    conflict: { type: 'boolean' },
+  },
+};
+const graphEdge = {
+  type: 'object', additionalProperties: false, required: ['from', 'to'],
+  properties: {
+    from: { type: 'string', minLength: 1, maxLength: 100 },
+    to: { type: 'string', minLength: 1, maxLength: 100 },
+    label: { type: 'string', minLength: 1, maxLength: 200 },
+  },
+};
 const primitives = {
   text: { text },
   card: { title: text },
@@ -28,8 +52,12 @@ const primitives = {
   timeline: { items: { type: 'array', maxItems: 100, items: {
     type: 'object', additionalProperties: false, required: ['date', 'text'], properties: { date: text, text },
   } } },
+  graph: { title: { type: 'string', maxLength: 200 },
+    nodes: { type: 'array', maxItems: 100, items: graphNode },
+    edges: { type: 'array', maxItems: 100, items: graphEdge } },
   'source-link': { label: text, href: { type: 'string', maxLength: 2000, format: 'safe-url' } },
 };
+const optionalProps: Record<string, readonly string[]> = { graph: ['title'] };
 const contract = {
   type: 'object', additionalProperties: false,
   required: ['schema_version', 'app_id', 'nodes'],
@@ -41,7 +69,8 @@ const contract = {
       required: container ? ['component_type', 'props', 'nodes'] : ['component_type', 'props'],
       properties: {
         component_type: { const: name },
-        props: { type: 'object', additionalProperties: false, required: Object.keys(properties),
+        props: { type: 'object', additionalProperties: false,
+          required: Object.keys(properties).filter(key => !optionalProps[name]?.includes(key)),
           properties: name === 'filter' ? { ...properties, name: identifier } : properties },
         ...(container ? { nodes: children } : {}),
       },
@@ -69,6 +98,31 @@ function inspectFields(nodes: Node[], errors: Inspection['errors'], path = '/nod
   });
 }
 
+// Ajv cannot compare ids across arrays, so graph references are checked after structural validation.
+function inspectGraphs(nodes: Node[], errors: Inspection['errors'], path = '/nodes') {
+  nodes.forEach((node, index) => {
+    const nodePath = `${path}/${index}`;
+    if (node.component_type === 'graph') {
+      const ids = new Set<string>();
+      node.props.nodes.forEach((item, nodeIndex) => {
+        if (ids.has(item.id)) {
+          errors.push({ path: `${nodePath}/props/nodes/${nodeIndex}/id`, message: `Повторный идентификатор узла графа: ${item.id}` });
+        }
+        ids.add(item.id);
+      });
+      node.props.edges.forEach((edge, edgeIndex) => {
+        if (!ids.has(edge.from)) {
+          errors.push({ path: `${nodePath}/props/edges/${edgeIndex}/from`, message: `Ребро ссылается на отсутствующий узел: ${edge.from}` });
+        }
+        if (!ids.has(edge.to)) {
+          errors.push({ path: `${nodePath}/props/edges/${edgeIndex}/to`, message: `Ребро ссылается на отсутствующий узел: ${edge.to}` });
+        }
+      });
+    }
+    if ('nodes' in node) inspectGraphs(node.nodes, errors, `${nodePath}/nodes`);
+  });
+}
+
 // Bound traversal before Ajv recursion, including cyclic values supplied by callers.
 function withinLimits(value: unknown, depth = 0, budget = { remaining: 10000 }): boolean {
   if (depth > 32 || --budget.remaining < 0) return false;
@@ -84,6 +138,7 @@ export function inspectSchema(value: unknown): Inspection {
   if (validate(value)) {
     const errors: Inspection['errors'] = [];
     inspectFields(value.nodes, errors);
+    inspectGraphs(value.nodes, errors);
     return { valid: errors.length === 0, errors };
   }
   return { valid: false, errors: (validate.errors ?? []).map(error => ({
