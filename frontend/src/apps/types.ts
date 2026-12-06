@@ -3,6 +3,7 @@ import type {
   AppId,
   DataExplorerFixture,
   JsonObject,
+  ProjectPlannerFixture,
   StateEnvelope,
   UiSchema,
 } from '../api/types';
@@ -86,7 +87,7 @@ export type MiniAppLaunch =
   | {
       appId: 'project-planner';
       conversationId: string;
-      input: { kind: 'fixture'; fixture: 'web-release' | 'sprint-clean' };
+      input: { kind: 'fixture'; fixture: ProjectPlannerFixture };
     }
   | {
       appId: 'research-board';
