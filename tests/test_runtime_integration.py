@@ -112,3 +112,37 @@ def test_handoff_persists_message_and_is_idempotent(api):
     assert studio_messages[0]["app_session_id"] == session_id
     assert studio_messages[0]["state_version"] == 2
     assert studio_messages[0]["handoff_payload"]["result"]["aggregates"]["sums"]["amount"] == 440
+
+
+def test_planner_handoff_persists_domain_result(api):
+    routed = api.post("/api/v1/chat/route", json={"query": "Спланировать релиз"})
+    assert routed.status_code == 200
+    conversation_id = routed.json()["conversation_id"]
+
+    created = api.post(
+        "/api/project-planner/sessions",
+        json={
+            "conversation_id": conversation_id,
+            "input": {"kind": "fixture", "fixture": "sprint-clean"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    session_id = created.json()["state"]["session_id"]
+
+    handoff = api.post(
+        "/api/v1/runtime/handoff",
+        json={"app_id": "project-planner", "session_id": session_id, "version": 1},
+    )
+    assert handoff.status_code == 200, handoff.text
+    body = handoff.json()
+    assert body["app_id"] == "project-planner"
+    assert body["state_version"] == 1
+    assert body["result"]["critical_path"]
+    assert isinstance(body["result"]["tasks"], list)
+    assert isinstance(body["result"]["conflicts"], list)
+
+    history = api.get(f"/api/v1/conversations/{conversation_id}/history")
+    assert history.status_code == 200, history.text
+    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    assert len(studio_messages) == 1
+    assert studio_messages[0]["handoff_payload"]["app_id"] == "project-planner"
