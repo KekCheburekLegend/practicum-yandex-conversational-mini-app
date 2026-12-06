@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import desc, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import router as auth_router
@@ -26,12 +26,12 @@ from models.tables import AppSession, Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
 from project_planner.storage import Conflict as PlannerConflict, NotFound as PlannerNotFound
+from registry.app import router as registry_router
 from research_board.app import router as board_router
 from research_board.board import InvalidAction as BoardInvalidAction
 from research_board.storage import Conflict as BoardConflict, NotFound as BoardNotFound
 from router.factory import build_router
 from router.neural import OnnxE5Router, RouterDep
-from registry.app import router as registry_router
 from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
 from services.storage_s3 import S3Dep
@@ -58,9 +58,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+FRONTEND_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "FRONTEND_ORIGINS",
+        "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # исправить CORS под прод
+    allow_origins=FRONTEND_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -191,98 +200,6 @@ async def get_inspect_trace(
         raise HTTPException(status_code=404, detail="Сообщение для записи Inspect не найдено")
     await verify_conversation_access(msg.conversation_id, current_user, db)
     return trace
-
-
-@app.get("/api/v1/conversations")
-async def list_user_conversations(
-        current_user: CurrentUserDep,
-        db: AsyncSession = Depends(get_db),
-):
-    res = await db.execute(
-        select(Conversation, AppSession)
-        .outerjoin(AppSession, AppSession.conversation_id == Conversation.id)
-        .where(Conversation.user_id == current_user.id)
-        .order_by(desc(Conversation.created_at), AppSession.created_at.asc())
-    )
-
-    grouped: dict[str, dict] = {}
-    for conv, sess in res.all():
-        if conv.id not in grouped:
-            grouped[conv.id] = {
-                "id": conv.id,
-                "title": getattr(conv, "title", None) or f"Диалог {conv.id[:8]}",
-                "created_at": conv.created_at,
-                "active_session_id": None,
-                "sessions": [],
-            }
-        if sess is not None:
-            grouped[conv.id]["active_session_id"] = sess.id
-            grouped[conv.id]["sessions"].append(
-                {
-                    "session_id": sess.id,
-                    "app_id": sess.app_id,
-                    "current_version": sess.current_version,
-                }
-            )
-
-    return {"conversations": list(grouped.values())}
-
-
-@app.get("/api/v1/conversations/{conversation_id}/history")
-async def get_conversation_history(
-        conversation_id: str,
-        current_user: CurrentUserDep,
-        db: AsyncSession = Depends(get_db),
-):
-    conv = await verify_conversation_access(conversation_id, current_user, db)
-
-    msg_res = await db.execute(
-        select(Message, RouteTrace)
-        .outerjoin(RouteTrace, RouteTrace.message_id == Message.id)
-        .where(Message.conversation_id == conv.id)
-        .order_by(Message.id.asc())
-    )
-    messages_history = [
-        {
-            "message_id": msg.id,
-            "role": msg.role,
-            "content": msg.content,
-            "dataset_id": msg.dataset_id,
-            "created_at": msg.created_at,
-            "inspect": {
-                "route_trace_id": trace.id,
-                "status": trace.status,
-                "selected_app": trace.selected_app,
-                "confidence": trace.confidence,
-                "reason": trace.reason,
-                "latency_ms": trace.latency_ms,
-            }
-            if trace
-            else None,
-        }
-        for msg, trace in msg_res.all()
-    ]
-
-    sess_res = await db.execute(
-        select(AppSession)
-        .where(AppSession.conversation_id == conv.id)
-        .order_by(AppSession.created_at.asc())
-    )
-    sessions_history = [
-        {
-            "session_id": s.id,
-            "app_id": s.app_id,
-            "current_version": s.current_version,
-            "created_at": s.created_at,
-        }
-        for s in sess_res.scalars().all()
-    ]
-
-    return {
-        "conversation": {"id": conv.id, "title": conv.title},
-        "messages": messages_history,
-        "sessions": sessions_history,
-    }
 
 
 @app.delete("/api/v1/conversations/{conversation_id}", status_code=204)

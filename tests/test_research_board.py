@@ -466,7 +466,8 @@ def test_integrated_api_confirmation_export_and_audit(api):
     assert {claim["id"] for claim in returned["result"]["unsourced_claims"]} == {"maintenance"}
 
     audit = api.get(f"{url}/audit").json()["events"]
-    assert [event["event"] for event in audit] == ["pending", "executed", "pending", "executed"]
+    assert [event["event"] for event in audit] == ["executed", "executed"]
+    assert [event["operation"]["action"] for event in audit] == ["delete_claim", "export"]
     assert all(event["session_id"] == state["session_id"] for event in audit)
 
     api.cookies.clear()

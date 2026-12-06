@@ -4,6 +4,7 @@ import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import UUID
 
 import jwt
 from fastapi import Cookie, Depends, HTTPException, Response, status
@@ -115,6 +116,35 @@ async def verify_conversation_access(conversation_id: str, user: User, db: Async
     conv = res.scalar_one_or_none()
     if conv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Диалог не найден")
+    if conv.user_id != user.id and user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Доступ к чужому диалогу запрещён")
+    return conv
+
+
+async def ensure_conversation_access(conversation_id: str, user: User, db: AsyncSession) -> Conversation:
+    """Return a conversation, creating it for a client-generated UUID.
+
+    The Chat Shell may open a mini-app before the first chat message exists.
+    In that case the client already has a local ``crypto.randomUUID()`` value;
+    the launch endpoint can turn it into a real conversation owned by the user.
+    Existing conversations keep the normal ownership check.
+    """
+
+    res = await db.execute(select(Conversation).where(Conversation.id == conversation_id))
+    conv = res.scalar_one_or_none()
+    if conv is None:
+        try:
+            UUID(conversation_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Некорректный идентификатор диалога",
+            ) from exc
+        conv = Conversation(id=conversation_id, user_id=user.id, title="Новый диалог")
+        db.add(conv)
+        await db.commit()
+        await db.refresh(conv)
+        return conv
     if conv.user_id != user.id and user.role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Доступ к чужому диалогу запрещён")
     return conv

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main, mvp/**]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: miniapp_test
+          POSTGRES_USER: miniapp
+          POSTGRES_PASSWORD: miniapp_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U miniapp -d miniapp_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      POSTGRES_DB: miniapp_test
+      POSTGRES_USER: miniapp
+      POSTGRES_PASSWORD: miniapp_test_password
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: 5432
+      USE_S3: "false"
+      EXPLORER_INTEGRATION_TESTS: "1"
+      RUNTIME_INTEGRATION_TESTS: "1"
+      RESEARCH_BOARD_INTEGRATION_TESTS: "1"
+      PLANNER_INTEGRATION_TESTS: "1"
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Apply migrations
+        run: python -m alembic -c backend/alembic.ini upgrade head
+      - name: Run backend tests
+        run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.2"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run frontend tests
+        run: npm test
+      - name: Build frontend
+        run: npm run build
