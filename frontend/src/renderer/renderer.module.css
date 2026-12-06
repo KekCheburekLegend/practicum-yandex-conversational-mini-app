@@ -9,6 +9,17 @@
 .chart { margin: 0; }
 .chart div { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; font-size: 12px; margin-top: 10px; }
 .chart meter { width: 100%; }
+.graph { margin: 0; overflow-x: auto; }
+.graph figcaption { margin-bottom: 10px; font-size: 13px; font-weight: 600; }
+.graphCanvas { display: block; width: 100%; height: auto; margin-inline: auto; }
+.graphEdge { stroke: var(--muted); stroke-width: 2; opacity: .65; }
+.graphEdgeLabel { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.graphNode rect { fill: var(--surface); stroke: var(--border); stroke-width: 2; }
+.graphNode text { fill: var(--text); font-size: 12px; font-weight: 600; }
+.graphCritical rect { fill: color-mix(in srgb, #f59e0b 18%, var(--surface)); stroke: #f59e0b; }
+.graphConflict rect { fill: color-mix(in srgb, #ef4444 18%, var(--surface)); stroke: #ef4444; stroke-dasharray: 6 3; }
+.graphCritical.graphConflict rect { fill: color-mix(in srgb, #f59e0b 18%, var(--surface)); }
+.graphEmpty { color: var(--muted); font-size: 12px; margin: 0; }
 .inspect { margin-top: 24px; font-size: 12px; }
 .inspect summary { cursor: pointer; }
 .inspect pre { overflow-x: auto; }

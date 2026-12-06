@@ -5,8 +5,41 @@ import styles from './renderer.module.css';
 export type UIAction = { app_id: string; action: string; payload: Record<string, string> };
 type Props = { schema: unknown; onAction: (action: UIAction) => void; onInspect?: (inspection: Inspection) => void };
 type PrimitiveProps = { node: Node; children?: ReactNode; emit: (action: string, payload: Record<string, string>) => void };
+type GraphProps = Extract<Node, { component_type: 'graph' }>['props'];
+type PositionedGraphNode = GraphProps['nodes'][number] & { cx: number; cy: number };
 
 const FormFields = createContext<((name: string, value: string) => void) | null>(null);
+const GRAPH_NODE_WIDTH = 120;
+const GRAPH_NODE_HEIGHT = 44;
+const GRAPH_GAP_X = 36;
+const GRAPH_GAP_Y = 32;
+const GRAPH_PADDING = 24;
+
+function truncateLabel(value: string, maxLength: number) {
+  return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
+}
+
+// Coordinates are node centers. A partial or missing layout falls back to a deterministic grid.
+function layoutGraph(nodes: GraphProps['nodes']): PositionedGraphNode[] {
+  if (nodes.every(node => node.x !== undefined && node.y !== undefined)) {
+    return nodes.map(node => ({ ...node, cx: node.x ?? 0, cy: node.y ?? 0 }));
+  }
+  const columns = Math.min(3, Math.max(1, Math.ceil(Math.sqrt(nodes.length))));
+  return nodes.map((node, index) => ({
+    ...node,
+    cx: GRAPH_PADDING + GRAPH_NODE_WIDTH / 2 + (index % columns) * (GRAPH_NODE_WIDTH + GRAPH_GAP_X),
+    cy: GRAPH_PADDING + GRAPH_NODE_HEIGHT / 2 + Math.floor(index / columns) * (GRAPH_NODE_HEIGHT + GRAPH_GAP_Y),
+  }));
+}
+
+function graphViewBox(layout: PositionedGraphNode[]) {
+  if (layout.length === 0) return { x: 0, y: 0, width: 320, height: 160 };
+  const minX = Math.min(...layout.map(node => node.cx)) - GRAPH_NODE_WIDTH / 2 - GRAPH_PADDING;
+  const maxX = Math.max(...layout.map(node => node.cx)) + GRAPH_NODE_WIDTH / 2 + GRAPH_PADDING;
+  const minY = Math.min(...layout.map(node => node.cy)) - GRAPH_NODE_HEIGHT / 2 - GRAPH_PADDING;
+  const maxY = Math.max(...layout.map(node => node.cy)) + GRAPH_NODE_HEIGHT / 2 + GRAPH_PADDING;
+  return { x: minX, y: minY, width: Math.max(maxX - minX, 1), height: Math.max(maxY - minY, 1) };
+}
 
 function Filter({ node, emit }: PrimitiveProps) {
   const setField = useContext(FormFields);
@@ -30,6 +63,44 @@ function Form({ node, children, emit }: PrimitiveProps) {
   </FormFields.Provider>;
 }
 
+function GraphNode({ node }: PrimitiveProps) {
+  if (node.component_type !== 'graph') return null;
+  const { title, nodes, edges } = node.props;
+  if (nodes.length === 0) return <figure className={styles.graph}>
+    {title && <figcaption>{title}</figcaption>}
+    <p className={styles.graphEmpty}>Нет узлов для отображения</p>
+  </figure>;
+  const layout = layoutGraph(nodes);
+  const positions = new Map(layout.map(node => [node.id, node]));
+  const viewBox = graphViewBox(layout);
+  return <figure className={styles.graph}>
+    {title && <figcaption>{title}</figcaption>}
+    <svg className={styles.graphCanvas} viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`}
+      style={{ maxWidth: viewBox.width }} role="img" aria-label={title || 'Граф зависимостей'}>
+      <g>{edges.map((edge, index) => {
+        const from = positions.get(edge.from);
+        const to = positions.get(edge.to);
+        if (!from || !to) return null;
+        return <g key={index}>
+          <line className={styles.graphEdge} x1={from.cx} y1={from.cy} x2={to.cx} y2={to.cy} />
+          {edge.label && <text className={styles.graphEdgeLabel} x={(from.cx + to.cx) / 2} y={(from.cy + to.cy) / 2 - 6}
+            textAnchor="middle"><title>{edge.label}</title>{truncateLabel(edge.label, 22)}</text>}
+        </g>;
+      })}</g>
+      <g>{layout.map(item => {
+        const className = [styles.graphNode, item.critical ? styles.graphCritical : '', item.conflict ? styles.graphConflict : '']
+          .filter(Boolean).join(' ');
+        return <g key={item.id} className={className}>
+          <title>{item.label}</title>
+          <rect x={item.cx - GRAPH_NODE_WIDTH / 2} y={item.cy - GRAPH_NODE_HEIGHT / 2}
+            width={GRAPH_NODE_WIDTH} height={GRAPH_NODE_HEIGHT} rx={10} />
+          <text x={item.cx} y={item.cy} textAnchor="middle" dominantBaseline="central">{truncateLabel(item.label, 18)}</text>
+        </g>;
+      })}</g>
+    </svg>
+  </figure>;
+}
+
 const registry = {
   text: ({ node }: PrimitiveProps) => node.component_type === 'text' && <p>{node.props.text}</p>,
   card: ({ node, children }: PrimitiveProps) => node.component_type === 'card' &&
@@ -45,6 +116,7 @@ const registry = {
   form: Form,
   timeline: ({ node }: PrimitiveProps) => node.component_type === 'timeline' && <ol>
     {node.props.items.map((item, i) => <li key={i}><strong>{item.date}</strong> — {item.text}</li>)}</ol>,
+  graph: GraphNode,
   'source-link': ({ node }: PrimitiveProps) => node.component_type === 'source-link' &&
     <a href={node.props.href} target="_blank" rel="noopener noreferrer">{node.props.label} ↗</a>,
 };
