@@ -1,0 +1,33 @@
+{
+  "title": "Циклическая зависимость в подготовке релиза",
+  "tasks": [
+    {
+      "id": "c1",
+      "title": "Собрать требования",
+      "assignee": "Analyst",
+      "duration_days": 2
+    },
+    {
+      "id": "c2",
+      "title": "Согласовать требования",
+      "assignee": "Manager",
+      "duration_days": 3
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "c1-c2",
+      "from_task_id": "c1",
+      "to_task_id": "c2",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    },
+    {
+      "id": "c2-c1",
+      "from_task_id": "c2",
+      "to_task_id": "c1",
+      "relation": "finish_to_start",
+      "lag_days": 0
+    }
+  ]
+}
