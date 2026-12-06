@@ -54,16 +54,17 @@ class S3Client:
             object_key: str,
             data: bytes,
             content_type: str = "application/octet-stream",
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, str | None, bool]:
+        """Return (bucket, key, created). `created` is false for an existing object."""
         if not self.enabled:
-            return None, None
+            return None, None, False
 
         await self.ensure_bucket()
         async with self.get_client() as client:
 
             try:
                 await client.head_object(Bucket=self.bucket, Key=object_key)
-                return self.bucket, object_key  # Файл с таким SHA-256 уже есть в S3, не грузим повторно!
+                return self.bucket, object_key, False  # Файл с таким SHA-256 уже есть в S3, не грузим повторно!
             except ClientError:
                 pass
 
@@ -73,9 +74,9 @@ class S3Client:
                 Body=data,
                 ContentType=content_type,
             )
-        return self.bucket, object_key
+        return self.bucket, object_key, True
 
-    async def upload_file(self, file_path: str | Path) -> tuple[str | None, str | None]:
+    async def upload_file(self, file_path: str | Path) -> tuple[str | None, str | None, bool]:
         path = Path(file_path)
         return await self.upload_bytes(path.name, path.read_bytes())
 
