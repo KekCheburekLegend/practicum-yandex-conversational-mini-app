@@ -32,3 +32,9 @@ Chat Shell открывает Research Board, Project Planner и Data Explorer �
 ## Data Explorer API
 
 Серверный модуль и инструкция по запуску, формату файлов, API и ограничениям интеграции: [docs/data-explorer-api.md](docs/data-explorer-api.md).
+
+## AI-интеграция (опционально)
+
+ИИ-соавтор mini-app (`/api/v1/agents/collaborate`) включается переменными
+окружения. Без ключа приложение работает в детерминированном режиме. Настройка,
+примеры и ограничения: [docs/ai-integration.md](docs/ai-integration.md).

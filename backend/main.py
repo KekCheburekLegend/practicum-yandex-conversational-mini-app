@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.agents import router as agents_router
 from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
@@ -34,6 +35,8 @@ from router.factory import build_router
 from router.neural import OnnxE5Router, RouterDep
 from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
+from services.agent_hub import OptionalAgentHub
+from services.ai_client import AIService
 from services.storage_s3 import S3Dep
 
 
@@ -44,16 +47,28 @@ async def lifespan(app: FastAPI):
     app.state.router = build_router(OnnxE5Router)
     app.state.router.route("warmup")
 
-    yield
+    # 2. Опциональный ИИ-слой: обычный чат и ИИ-соавтор mini-app.  Без ключа
+    #    сервисы создаются в выключенном состоянии и не мешают работе.
+    ai_service = AIService()
+    app.state.ai_service = ai_service
+    app.state.agent_hub = OptionalAgentHub(ai_service=ai_service)
 
-    # 2. Корректное закрытие обоих пулов БД при остановке сервера
-    await app_engine.dispose()
-    await heavy_engine.dispose()
+    try:
+        yield
+    finally:
+        # 3. Корректное закрытие ИИ-клиентов и обоих пулов БД.
+        await app.state.agent_hub.aclose()
+        await ai_service.aclose()
+        await app_engine.dispose()
+        await heavy_engine.dispose()
 
 
 app = FastAPI(
     title="Conversational Mini-App Studio",
-    description="Самостоятельная платформа без интеграции с ChatGPT/OpenAI.",
+    description=(
+        "Самостоятельная платформа с детерминированным router и опциональным "
+        "ИИ-слоем (чат и соавтор mini-app)."
+    ),
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -236,6 +251,7 @@ async def delete_conversation(
 
 
 app.include_router(auth_router)
+app.include_router(agents_router)
 app.include_router(registry_router)
 app.include_router(planner_router)
 app.include_router(explorer_router)
