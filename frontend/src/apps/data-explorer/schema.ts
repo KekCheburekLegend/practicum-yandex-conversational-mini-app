@@ -216,9 +216,13 @@ export function readDataset(data: unknown): {
   if (!isRecord(data)) return { columns: [], rows: [] };
 
   const columns = Array.isArray(data.columns)
-    ? data.columns.filter((column): column is string => (
-        typeof column === 'string' && column.length > 0
-      ))
+    ? data.columns
+        .map((column) => {
+          if (typeof column === 'string') return column;
+          if (isRecord(column) && typeof column.name === 'string') return column.name;
+          return null;
+        })
+        .filter((column): column is string => typeof column === 'string' && column.length > 0)
     : [];
   if (columns.length === 0) return { columns: [], rows: [] };
 

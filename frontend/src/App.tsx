@@ -587,6 +587,7 @@ export function App() {
       item.remoteId === conversationId || (!item.remoteId && item.id === conversationId)
         ? {
             ...item,
+            remoteId: item.remoteId ?? conversationId,
             sessions: upsertSession(item.sessions, session),
             activeSessionId: session.session_id,
           }
