@@ -10,7 +10,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -30,25 +30,19 @@ from registry.app import router as registry_router
 from research_board.app import router as board_router
 from research_board.board import InvalidAction as BoardInvalidAction
 from research_board.storage import Conflict as BoardConflict, NotFound as BoardNotFound
+from router.factory import build_router
 from router.neural import OnnxE5Router, RouterDep
 from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
 from services.storage_s3 import S3Dep
 
-ONNX_DIR = Path(os.getenv("ONNX_ARTIFACT_DIR", str(BASE_DIR / "artifacts" / "e5_small_onnx_int8")))
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 1. Инициализация, автозагрузка с Hugging Face (если нужно) и прогрев ONNX INT8 модели
-    neural_router = OnnxE5Router(
-        artifact_dir=ONNX_DIR,
-        hf_repo_id=os.getenv("HF_ROUTER_REPO", "KekCheburekLegend/practicum-yandex-conversational-mini-app"),
-        threshold=float(os.getenv("ROUTER_THRESHOLD", "0.65")),
-        margin=float(os.getenv("ROUTER_MARGIN", "0.15")),
-    )
-    neural_router.route("warmup")
-    app.state.router = neural_router
+    # 1. Роутер выбирается фабрикой: auto/rule работают без сети и модели,
+    #    ONNX используется только при наличии полного локального комплекта.
+    app.state.router = build_router(OnnxE5Router)
+    app.state.router.route("warmup")
 
     yield
 
@@ -90,8 +84,12 @@ class ChatRouteRequest(BaseModel):
 
 
 @app.get("/health")
-async def healthcheck():
-    return {"status": "ok", "router": "e5-small-attn-int8-hf"}
+async def healthcheck(request: Request):
+    router = getattr(request.app.state, "router", None)
+    return {
+        "status": "ok",
+        "router": getattr(router, "model_version", "not-initialised"),
+    }
 
 
 @app.post("/api/v1/chat/route")
