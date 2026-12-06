@@ -1,7 +1,7 @@
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi import Path as FastApiPath
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -24,6 +24,7 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "data-explorer"
 HistoricalVersion = Annotated[int | None, Query(ge=1, le=2 ** 31 - 1)]
 
 ALLOWED_EXTENSIONS = {".csv", ".json"}
+MAX_FILENAME_CHARS = 255
 ALLOWED_CONTENT_TYPES = {
     "",
     "text/csv",
@@ -79,27 +80,37 @@ async def load_owned(store: ExplorerStore, user, session_id: str, version: int |
     return session, state, await store.dataset_for(session)
 
 
-async def _read_and_validate_upload(upload: UploadFile) -> tuple[str, str, bytes]:
-    if not upload.filename:
+def _validate_filename(filename: str | None) -> tuple[str, str]:
+    if not filename:
         raise HTTPException(422, "Не передано имя файла")
 
-    safe_name = PureWindowsPath(upload.filename).name
-    if not safe_name or "\x00" in safe_name:
+    safe_name = PureWindowsPath(filename).name
+    if not safe_name or "\x00" in safe_name or len(safe_name) > MAX_FILENAME_CHARS:
         raise HTTPException(422, "Некорректное имя файла")
 
     ext = PureWindowsPath(safe_name).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(415, f"Неподдерживаемый тип файла '{ext}'. Разрешены только: .csv, .json")
 
+    return safe_name, ext
+
+
+def _validate_upload_bytes(raw: bytes) -> None:
+    if not raw:
+        raise HTTPException(422, "Загруженный файл пуст")
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(413, f"Размер файла превышает {MAX_BYTES} байт")
+
+
+async def _read_and_validate_upload(upload: UploadFile) -> tuple[str, str, bytes]:
+    safe_name, ext = _validate_filename(upload.filename)
+
     mime = (upload.content_type or "").split(";")[0].strip().lower()
     if mime not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(415, f"Неподдерживаемый Content-Type: '{mime}'")
 
     raw = await upload.read(MAX_BYTES + 1)
-    if not raw:
-        raise HTTPException(422, "Загруженный файл пуст")
-    if len(raw) > MAX_BYTES:
-        raise HTTPException(413, f"Размер файла превышает {MAX_BYTES} байт")
+    _validate_upload_bytes(raw)
 
     return safe_name, ext, raw
 
@@ -114,25 +125,39 @@ async def _cleanup_unreferenced_s3(db: AsyncSession, s3: S3Dep, s3_key: str) -> 
 
 @router.post("", status_code=201)
 async def create(
+        request: Request,
         store: StoreDep,
         user: CurrentUserDep,
         s3: S3Dep,
         file: Annotated[UploadFile | None, File(description="Файл данных CSV или JSON")] = None,
+        filename: Annotated[str | None, Query(min_length=1, max_length=MAX_FILENAME_CHARS)] = None,
         conversation_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
         fixture: Literal["sales.csv", "sales.json"] | None = None,
 ):
-    if (file is None) == (fixture is None):
-        raise HTTPException(422, "Передайте файл с filename или выберите fixture")
+    sources = sum(source is not None for source in (file, filename, fixture))
+    if sources == 0:
+        raise HTTPException(422, "Передайте файл, filename или fixture")
+    if sources > 1:
+        raise HTTPException(422, "Передайте только один источник данных: file, filename или fixture")
+
     if conversation_id is not None:
         await verify_conversation_access(conversation_id, user, store.db)
 
-    if fixture is not None:
-        safe_name = fixture
-        ext = PureWindowsPath(fixture).suffix.lower()
-        raw = (FIXTURES / fixture).read_bytes()
-    else:
-        assert file is not None
+    if file is not None:
+        # Current multipart contract: POST with a `file` form field.
         safe_name, ext, raw = await _read_and_validate_upload(file)
+    elif filename is not None:
+        # Backward-compatible raw-body contract: POST body plus ?filename=....
+        safe_name, ext = _validate_filename(filename)
+        raw = await request.body()
+        _validate_upload_bytes(raw)
+    else:
+        assert fixture is not None
+        if await request.body():
+            raise HTTPException(422, "Для fixture тело запроса должно быть пустым")
+        safe_name, ext = _validate_filename(fixture)
+        raw = (FIXTURES / fixture).read_bytes()
+        _validate_upload_bytes(raw)
 
     try:
         parsed = parse_dataset(safe_name, raw)
@@ -140,7 +165,7 @@ async def create(
         raise HTTPException(422, str(exc)) from exc
 
     content_type = "text/csv" if ext == ".csv" else "application/json"
-    s3_bucket, s3_key = await s3.upload_bytes(
+    s3_bucket, s3_key, s3_created = await s3.upload_bytes(
         object_key=f"datasets/{parsed['sha256']}{ext}",
         data=raw,
         content_type=content_type,
@@ -156,15 +181,18 @@ async def create(
             s3_bucket=s3_bucket,
             s3_key=s3_key,
         )
-        return view(session, state, dataset)
     except (InvalidDataset, InvalidConfiguration) as exc:
-        # ИСПРАВЛЕНО: удаляем только если на ключ нет других ссылок (s3_key детерминирован).
-        await _cleanup_unreferenced_s3(store.db, s3, s3_key)
+        if s3_created:
+            await _cleanup_unreferenced_s3(store.db, s3, s3_key)
         raise HTTPException(422, str(exc)) from exc
     except Exception:
-        await _cleanup_unreferenced_s3(store.db, s3, s3_key)
+        if s3_created:
+            await _cleanup_unreferenced_s3(store.db, s3, s3_key)
         raise
 
+    # The store commits before returning; a rendering error must not delete a
+    # committed dataset or an S3 object shared by another session.
+    return view(session, state, dataset)
 
 @router.get("/{session_id}")
 async def get(session_id: str, store: StoreDep, user: CurrentUserDep, version: HistoricalVersion = None):
