@@ -35,8 +35,8 @@ class Conversation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     user: Mapped["User"] = relationship(back_populates="conversations")
-    messages: Mapped[list["Message"]] = relationship(back_populates="conversation", cascade="all, delete-orphan")
-    app_sessions: Mapped[list["AppSession"]] = relationship(back_populates="conversation", cascade="all, delete-orphan")
+    messages: Mapped[list["Message"]] = relationship(back_populates="conversation", cascade="all, delete-orphan", passive_deletes=True)
+    app_sessions: Mapped[list["AppSession"]] = relationship(back_populates="conversation", cascade="all, delete-orphan", passive_deletes=True)
 
 
 class Dataset(Base):
@@ -73,27 +73,8 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")
-    route_trace: Mapped["RouteTrace | None"] = relationship(back_populates="message", uselist=False)
-
-
-class AppManifest(Base):
-    """Registry манифестов приложений."""
-    __tablename__ = "app_manifests"
-    __table_args__ = (UniqueConstraint("app_id", "app_version", name="uq_manifest_app_version"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    app_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    app_version: Mapped[str] = mapped_column(String(32), nullable=False)
-    state_schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
-    algorithm_version: Mapped[str] = mapped_column(String(32), default="1.0.0")
-    title: Mapped[str] = mapped_column(String(128), nullable=False)
-    description: Mapped[str] = mapped_column(Text, nullable=False)
-
-    intents: Mapped[list] = mapped_column(JSON, default=list)
-    allowed_actions: Mapped[list] = mapped_column(JSON, default=list)
-    critical_actions: Mapped[list] = mapped_column(JSON, default=list)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    route_trace: Mapped["RouteTrace | None"] = relationship(back_populates="message", uselist=False,
+                                                            cascade="all, delete-orphan", passive_deletes=True)
 
 
 class AppSession(Base):
