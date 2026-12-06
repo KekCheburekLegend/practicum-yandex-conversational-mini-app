@@ -104,3 +104,11 @@ def test_handoff_persists_message_and_is_idempotent(api):
     if isinstance(payload, str):
         payload = json.loads(payload)
     assert payload["result"]["aggregates"]["sums"]["amount"] == 440
+
+    history = api.get(f"/api/v1/conversations/{conversation_id}/history")
+    assert history.status_code == 200, history.text
+    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    assert len(studio_messages) == 1
+    assert studio_messages[0]["app_session_id"] == session_id
+    assert studio_messages[0]["state_version"] == 2
+    assert studio_messages[0]["handoff_payload"]["result"]["aggregates"]["sums"]["amount"] == 440
