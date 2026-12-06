@@ -7,6 +7,7 @@ import { SchemaRenderer } from './SchemaRenderer';
 const valid = demoSchema('research', 'Research Board');
 const render = (schema: unknown) => renderToStaticMarkup(<SchemaRenderer schema={schema} onAction={() => { throw new Error('Action during rendering'); }} />);
 const graphSchema = (props: Record<string, unknown>) => ({ ...valid, nodes: [{ component_type: 'graph', props }] });
+const inputSchema = (props: Record<string, unknown>) => ({ ...valid, nodes: [{ component_type: 'input', props }] });
 
 describe('Schema Renderer', () => {
   it('rejects duplicate field names through card containers with an actionable path', () => {
@@ -30,7 +31,67 @@ describe('Schema Renderer', () => {
   it('validates and renders the demo primitives including nested containers', () => {
     expect(inspectSchema(valid)).toEqual({ valid: true, errors: [] });
     const html = render(valid);
-    for (const tag of ['section', 'p', 'table', 'figure', 'select', 'button', 'ol', 'a']) expect(html).toContain(`<${tag}`);
+    for (const tag of ['section', 'p', 'table', 'figure', 'select', 'input', 'button', 'ol', 'a']) expect(html).toContain(`<${tag}`);
+  });
+  it('renders text and number inputs with label, placeholder and constraints', () => {
+    const text = inputSchema({ label: 'Название', name: 'title', type: 'text', placeholder: 'Например, задача', value: 'Черновик' });
+    expect(inspectSchema(text)).toEqual({ valid: true, errors: [] });
+    const textHtml = render(text);
+    expect(textHtml).toContain('<input');
+    expect(textHtml).toContain('type="text"');
+    expect(textHtml).toContain('placeholder="Например, задача"');
+    expect(textHtml).toContain('value="Черновик"');
+    expect(textHtml).toContain('Название');
+
+    const numberHtml = render(inputSchema({
+      label: 'Сумма', name: 'amount', type: 'number', value: 5, min: 0, max: 10, step: 1, required: true,
+    }));
+    expect(numberHtml).toContain('type="number"');
+    expect(numberHtml).toContain('value="5"');
+    expect(numberHtml).toContain('min="0"');
+    expect(numberHtml).toContain('max="10"');
+    expect(numberHtml).toContain('step="1"');
+    expect(numberHtml).toContain('required=""');
+  });
+  it('rejects a duplicate input name that matches a filter name', () => {
+    const result = inspectSchema({ ...valid, nodes: [{ component_type: 'form', props: { label: 'Сохранить', action: 'submit' }, nodes: [
+      { component_type: 'filter', props: { label: 'Статус', action: 'status', options: ['А'] } },
+      { component_type: 'input', props: { label: 'Статус', name: 'status', type: 'text' } },
+    ] }] });
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].path).toBe('/nodes/0/nodes/1/props');
+    expect(result.errors[0].message).toContain('status');
+  });
+  it('rejects duplicate input names inside one form', () => {
+    const result = inspectSchema({ ...valid, nodes: [{ component_type: 'form', props: { label: 'Сохранить', action: 'submit' }, nodes: [
+      { component_type: 'input', props: { label: 'Один', name: 'title', type: 'text' } },
+      { component_type: 'input', props: { label: 'Два', name: 'title', type: 'number' } },
+    ] }] });
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].path).toBe('/nodes/0/nodes/1/props');
+  });
+  it.each([
+    ['an unsupported input type', { label: 'Поле', name: 'field', type: 'date' }],
+    ['an extra input property', { label: 'Поле', name: 'field', type: 'text', autofocus: true }],
+    ['a min greater than max', { label: 'Поле', name: 'field', type: 'number', min: 10, max: 1 }],
+    ['an invalid field name', { label: 'Поле', name: 'bad name', type: 'text' }],
+    ['a non-finite initial value', { label: 'Поле', name: 'field', type: 'number', value: Infinity }],
+    ['an oversized label', { label: 'x'.repeat(201), name: 'field', type: 'text' }],
+    ['an oversized string value', { label: 'Поле', name: 'field', type: 'text', value: 'x'.repeat(1001) }],
+  ])('rejects input props containing %s', (_description, props) => {
+    expect(inspectSchema(inputSchema(props)).valid).toBe(false);
+  });
+  it('escapes input labels and placeholders', () => {
+    const html = render(inputSchema({
+      label: '<script>alert(1)</script>',
+      name: 'field',
+      type: 'text',
+      placeholder: '"><b>подсказка</b>',
+    }));
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;b&gt;подсказка&lt;/b&gt;');
+    expect(html).not.toContain('<b>подсказка</b>');
   });
   it('renders the planner demo with its graph', () => {
     const planner = demoSchema('planner', 'Project Planner');

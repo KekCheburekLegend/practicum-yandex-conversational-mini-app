@@ -5,7 +5,8 @@
 .table table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .table th, .table td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); }
 .field { display: grid; gap: 8px; margin: 12px 0; font-size: 13px; }
-.field select, .inspect textarea { color: var(--text); background: var(--surface); padding: 10px; border: 1px solid var(--border); border-radius: 8px; max-width: 100%; }
+.field input, .field select, .inspect textarea { color: var(--text); background: var(--surface); padding: 10px; border: 1px solid var(--border); border-radius: 8px; max-width: 100%; }
+.field input::placeholder { color: var(--muted); }
 .chart { margin: 0; }
 .chart div { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; font-size: 12px; margin-top: 10px; }
 .chart meter { width: 100%; }
