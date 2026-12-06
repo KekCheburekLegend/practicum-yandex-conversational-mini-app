@@ -7,10 +7,8 @@ BACKEND = ROOT / "backend"
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-# The integrated application builds SQLAlchemy engines while importing modules.
-# Unit tests never connect, but a parseable PostgreSQL URL is required at import
-# time when no local .env file is present.
-os.environ.setdefault("POSTGRES_DB", "mini_app_studio")
-os.environ.setdefault("POSTGRES_USER", "postgres")
-os.environ.setdefault("POSTGRES_PASSWORD", "postgres")
+# Unit tests only need a parseable PostgreSQL URL; integration tests override it.
+os.environ.setdefault("POSTGRES_DB", "miniapp")
+os.environ.setdefault("POSTGRES_USER", "miniapp")
+os.environ.setdefault("POSTGRES_PASSWORD", "localdevpassword")
 os.environ.setdefault("POSTGRES_PORT", "5432")

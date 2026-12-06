@@ -1,0 +1,148 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+
+import asyncpg
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import main
+from router.neural import RouteOutcome
+
+ROOT = Path(__file__).resolve().parents[1]
+EXPLORER = "/api/data-explorer/sessions"
+
+
+@pytest.fixture
+def api(monkeypatch):
+    if os.getenv("RUNTIME_INTEGRATION_TESTS") != "1":
+        pytest.skip("Set RUNTIME_INTEGRATION_TESTS=1 against a disposable migrated PostgreSQL database")
+
+    class TestRouter:
+        def __init__(self, **kwargs):
+            pass
+
+        def route(self, query, has_dataset=False):
+            return RouteOutcome(
+                status="matched",
+                app_id="data-explorer",
+                candidates=["data-explorer"],
+                confidence=1.0,
+                scores={"data-explorer": 1.0},
+                reason="test router",
+            )
+
+    monkeypatch.setattr(main, "OnnxE5Router", TestRouter)
+    with TestClient(main.app) as client:
+        assert client.post("/api/v1/auth/guest").status_code == 201
+        yield client
+
+
+def test_handoff_persists_message_and_is_idempotent(api):
+    routed = api.post("/api/v1/chat/route", json={"query": "Посчитать продажи"})
+    assert routed.status_code == 200
+    conversation_id = routed.json()["conversation_id"]
+
+    created = api.post(
+        EXPLORER,
+        params={"fixture": "sales.csv", "conversation_id": conversation_id},
+    )
+    assert created.status_code == 201, created.text
+    session_id = created.json()["state"]["session_id"]
+
+    saved = api.put(
+        f"{EXPLORER}/{session_id}",
+        json={
+            "expected_version": 1,
+            "configuration": {
+                "filters": [{"column": "category", "operator": "eq", "value": "книги"}],
+                "group_by": "category",
+                "what_if": {"column": "amount", "operation": "multiply", "value": 1.1},
+            },
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["state"]["state_version"] == 2
+
+    handoff = api.post(
+        "/api/v1/runtime/handoff",
+        json={"app_id": "data-explorer", "session_id": session_id, "version": 2},
+    )
+    assert handoff.status_code == 200, handoff.text
+    body = handoff.json()
+    assert body["state_version"] == 2
+    assert body["result"]["aggregates"]["sums"]["amount"] == 440
+    assert body["message_id"] > 0
+
+    repeated = api.post(
+        "/api/v1/runtime/handoff",
+        json={"app_id": "data-explorer", "session_id": session_id, "version": 2},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["message_id"] == body["message_id"]
+
+    async def read_message():
+        from core.config import POSTGRES_URL
+
+        conn = await asyncpg.connect(POSTGRES_URL.replace("postgresql+asyncpg", "postgresql", 1))
+        try:
+            return await conn.fetchrow(
+                "SELECT role, app_session_id, state_version, handoff_payload "
+                "FROM messages WHERE id = $1",
+                body["message_id"],
+            )
+        finally:
+            await conn.close()
+
+    row = asyncio.run(read_message())
+    assert row is not None
+    assert row["role"] == "studio"
+    assert row["app_session_id"] == session_id
+    assert row["state_version"] == 2
+    payload = row["handoff_payload"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    assert payload["result"]["aggregates"]["sums"]["amount"] == 440
+
+    history = api.get(f"/api/v1/conversations/{conversation_id}/history")
+    assert history.status_code == 200, history.text
+    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    assert len(studio_messages) == 1
+    assert studio_messages[0]["app_session_id"] == session_id
+    assert studio_messages[0]["state_version"] == 2
+    assert studio_messages[0]["handoff_payload"]["result"]["aggregates"]["sums"]["amount"] == 440
+
+
+def test_planner_handoff_persists_domain_result(api):
+    routed = api.post("/api/v1/chat/route", json={"query": "Спланировать релиз"})
+    assert routed.status_code == 200
+    conversation_id = routed.json()["conversation_id"]
+
+    created = api.post(
+        "/api/project-planner/sessions",
+        json={
+            "conversation_id": conversation_id,
+            "input": {"kind": "fixture", "fixture": "sprint-clean"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    session_id = created.json()["state"]["session_id"]
+
+    handoff = api.post(
+        "/api/v1/runtime/handoff",
+        json={"app_id": "project-planner", "session_id": session_id, "version": 1},
+    )
+    assert handoff.status_code == 200, handoff.text
+    body = handoff.json()
+    assert body["app_id"] == "project-planner"
+    assert body["state_version"] == 1
+    assert body["result"]["critical_path"]
+    assert isinstance(body["result"]["tasks"], list)
+    assert isinstance(body["result"]["conflicts"], list)
+
+    history = api.get(f"/api/v1/conversations/{conversation_id}/history")
+    assert history.status_code == 200, history.text
+    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    assert len(studio_messages) == 1
+    assert studio_messages[0]["handoff_payload"]["app_id"] == "project-planner"

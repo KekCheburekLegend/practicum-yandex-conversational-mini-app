@@ -30,6 +30,9 @@ from research_board.app import router as board_router
 from research_board.board import InvalidAction as BoardInvalidAction
 from research_board.storage import Conflict as BoardConflict, NotFound as BoardNotFound
 from router.neural import OnnxE5Router, RouterDep
+from registry.app import router as registry_router
+from runtime.app import router as runtime_router
+from runtime.conversations import router as conversations_router
 from services.storage_s3 import S3Dep
 
 ONNX_DIR = Path(os.getenv("ONNX_ARTIFACT_DIR", str(BASE_DIR / "artifacts" / "e5_small_onnx_int8")))
@@ -318,9 +321,12 @@ async def delete_conversation(
 
 
 app.include_router(auth_router)
+app.include_router(registry_router)
 app.include_router(planner_router)
 app.include_router(explorer_router)
 app.include_router(board_router)
+app.include_router(runtime_router)
+app.include_router(conversations_router)
 
 
 @app.exception_handler(PlannerNotFound)
