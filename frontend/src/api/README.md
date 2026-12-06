@@ -29,7 +29,7 @@ import {
   createDataExplorerSessionFromFile,
   getDataExplorerSession,
   saveDataExplorerConfig,
-  handoffDataExplorer,
+  runtimeHandoff,
 } from './api';
 
 await guestLogin(); // POST /api/v1/auth/guest, returns User
@@ -46,7 +46,11 @@ const updated = await saveDataExplorerConfig(
   session.state.state_version,
   { filters: [], group_by: null, what_if: null },
 );
-const handoff = await handoffDataExplorer(updated.state.session_id);
+const handoff = await runtimeHandoff({
+  app_id: 'data-explorer',
+  session_id: updated.state.session_id,
+  version: updated.state.state_version,
+});
 
 try {
   // ...
@@ -61,6 +65,7 @@ Other available groups:
 
 - Auth: `guestLogin`, `me`.
 - Chat: `routeMessage`, `getInspect`, `listConversations`, `getConversationHistory`.
+- Runtime: `runtimeHandoff` (`POST /api/v1/runtime/handoff`).
 - Data Explorer: `createDataExplorerSessionFromFile`,
   `createDataExplorerSessionFromFixture`, `getDataExplorerSession`,
   `saveDataExplorerConfig`, `handoffDataExplorer`.
@@ -79,13 +84,20 @@ Other available groups:
   `/api/research-board/...`); auth and chat use `/api/v1/...`.
 - `guestLogin` unwraps the current `{ status, user }` response, but also
   accepts a bare `User` if the backend is simplified later.
-- `listConversations` and `getConversationHistory` are typed for the planned
-  Chat Shell endpoints but are **not implemented on the current dev backend**;
-  they will currently reject with `ApiError` status 404.
-- `listApps` targets `GET /api/v1/apps`, which is also not mounted yet. It
-  throws `ApiError` 404 (it does not silently return `[]`); callers should catch
-  that and use a local fallback list. Both `AppInfo[]` and `{ apps: AppInfo[] }`
-  shapes are accepted.
+- `listConversations` unwraps the runtime's `{ conversations: [...] }`
+  envelope (a bare array is also accepted). Each summary may carry
+  `active_session_id` and `sessions` for restoring mini-app panels.
+- `getConversationHistory` calls
+  `GET /api/v1/conversations/{id}/history`, returns the runtime envelope
+  `{ conversation, messages, sessions }`, and normalizes `message_id` into
+  `id` plus `conversation_id` so callers get the `ConversationHistory` shape.
+  A 404 is surfaced as a normal `ApiError` for fallback handling.
+- `runtimeHandoff` is the shared endpoint used by all three mini-apps; it
+  persists a studio message and returns `{ message_id, result, ... }`.
+- `listApps` targets `GET /api/v1/apps`. It surfaces `ApiError` 404 instead of
+  silently returning `[]`; callers may use a local fallback list. Both
+  `AppInfo[]` and `{ apps: AppInfo[] }` shapes are accepted; the backend's
+  manifest `title` is normalized into `name`.
 - Planner confirmation currently accepts only `{ decision }`; the optional
   `expectedVersion` argument is sent only when supplied. Research Board
   confirmation requires `expected_version` and enforces it server-side.
