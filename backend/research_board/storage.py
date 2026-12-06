@@ -74,7 +74,7 @@ class BoardStore(BaseAppStore):
             if op.action == "export":
                 return current_payload
             try:
-                updated = apply_operation(Plan.model_validate(current_payload), op)
+                updated = apply_operation(Board.model_validate(current_payload), op)
                 return updated.model_dump(mode="json")
             except ValidationError as exc:
                 # ИСПРАВЛЕНО: errors() возвращает список, а не dict.
@@ -92,17 +92,13 @@ class BoardStore(BaseAppStore):
         )
         return self._to_envelope(session_row, state_row), confirmation
 
-    async def decide(self, session_id: str, confirmation_id: str, request: Decision) -> tuple[StateEnvelope, dict]:
+    async def decide(
+            self, session_id: str, confirmation_id: str, request: Decision
+    ) -> tuple[StateEnvelope, dict]:
         def apply_approved(current_payload: dict[str, Any], op_args: dict[str, Any]):
             op = operation_adapter.validate_python(op_args)
             if op.action == "export":
-                env = StateEnvelope(
-                    session_id=session_id,
-                    state_version=1,
-                    payload=Board.model_validate(current_payload),
-                    updated_at=datetime.now(UTC),
-                )
-                return current_payload, {"export": env.model_dump(mode="json")}
+                return current_payload, None
             updated = apply_operation(Board.model_validate(current_payload), op)
             return updated.model_dump(mode="json"), None
 
@@ -112,7 +108,11 @@ class BoardStore(BaseAppStore):
             approved=(request.decision == "approve"),
             apply_approved_operation=apply_approved,
         )
-        return self._to_envelope(session_row, state_row), result
+        envelope = self._to_envelope(session_row, state_row)
+        operation = result.get("operation") or {}
+        if result.get("status") == "executed" and operation.get("action") == "export":
+            result["export"] = envelope.model_dump(mode="json")
+        return envelope, result
 
     async def audit(self, session_id: str) -> list[dict]:
         return await self.get_audit_events(session_id)

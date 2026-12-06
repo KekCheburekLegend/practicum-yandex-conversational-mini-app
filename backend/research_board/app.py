@@ -1,15 +1,13 @@
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import Path as FastApiPath
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from core.security import CurrentUserDep, verify_conversation_access
-from research_board.board import InvalidAction, handoff
+from research_board.board import handoff
 from research_board.models import (
-    APP_VERSION,
     MAX_STATE_VERSION,
     ActionRequest,
     Board,
@@ -18,7 +16,7 @@ from research_board.models import (
     Launch,
     StateEnvelope,
 )
-from research_board.storage import BoardStore, Conflict, NotFound, get_board_store
+from research_board.storage import BoardStore, Conflict, get_board_store
 from research_board.ui import BoardFilter, ui_schema
 
 router = APIRouter(prefix="/api/research-board/sessions", tags=["Research Board"])
@@ -95,7 +93,10 @@ async def confirm(
     state, conversation_id = await store.get(session_id)
     await verify_conversation_access(conversation_id, current_user, store.db)
 
-    if state.state_version != decision_in.expected_version:
+    if (
+        decision_in.expected_version is not None
+        and state.state_version != decision_in.expected_version
+    ):
         raise Conflict(
             f"Конфликт версий: ожидалась {decision_in.expected_version}, текущая {state.state_version}"
         )
@@ -147,25 +148,3 @@ async def rollback(
     )
     new_state, _ = await store.get(session_id, None)
     return view(new_state)
-
-
-def create_app() -> FastAPI:
-    app = FastAPI(title="Research Board API", version=APP_VERSION)
-    app.include_router(router)
-
-    @app.exception_handler(NotFound)
-    async def not_found_handler(_, exc: NotFound):
-        return JSONResponse({"detail": str(exc)}, status_code=404)
-
-    @app.exception_handler(Conflict)
-    async def conflict_handler(_, exc: Conflict):
-        return JSONResponse({"detail": str(exc)}, status_code=409)
-
-    @app.exception_handler(InvalidAction)
-    async def invalid_action_handler(_, exc: InvalidAction):
-        return JSONResponse({"detail": str(exc)}, status_code=422)
-
-    return app
-
-
-app = create_app()
