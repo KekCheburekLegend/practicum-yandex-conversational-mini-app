@@ -171,13 +171,16 @@ async def handoff_session(
         raise SessionNotFound("State version not found")
 
     existing_res = await db.execute(
-        select(Message).where(
+        select(Message)
+        .where(
             Message.app_session_id == session.id,
             Message.state_version == state.state_version,
             Message.role == "studio",
         )
+        .order_by(Message.id.asc())
+        .limit(1)
     )
-    existing = existing_res.scalar_one_or_none()
+    existing = existing_res.scalars().first()
     if existing is not None and existing.handoff_payload is not None:
         return {**existing.handoff_payload, "message_id": existing.id}
 
