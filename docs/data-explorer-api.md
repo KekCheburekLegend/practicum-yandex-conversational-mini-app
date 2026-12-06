@@ -16,26 +16,51 @@ python -m alembic -c backend/alembic.ini upgrade head
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Если `.env` уже настроен, используйте его. В Swagger на `http://127.0.0.1:8000/docs` есть группа **Data Explorer**. Общему серверу нужны артефакты ONNX-маршрутизатора. При первом запуске сервер загружает их из `HF_ROUTER_REPO`, если они отсутствуют в `ONNX_ARTIFACT_DIR`.
+Если `.env` уже настроен, используйте его. По умолчанию `USE_S3=false`, поэтому исходные байты хранятся в PostgreSQL и S3 не требуется. Для дополнительного объектного хранилища RustFS запустите профиль и включите S3 в `.env`:
+
+```powershell
+docker compose --profile object-storage up -d --wait
+# В .env: USE_S3=true
+```
+
+В Swagger на `http://127.0.0.1:8000/docs` есть группа **Data Explorer**. Общему серверу нужны артефакты ONNX-маршрутизатора. При первом запуске сервер загружает их из `HF_ROUTER_REPO`, если они отсутствуют в `ONNX_ARTIFACT_DIR`.
 
 Для интеграционных тестов направьте `POSTGRES_*` в отдельную тестовую базу, примените миграции, установите `requirements-dev.txt` и выполните `$env:EXPLORER_INTEGRATION_TESTS = '1'`, затем `python -m pytest -q`. Тесты используют общий FastAPI и PostgreSQL, а предсказание ONNX заменяют фиксированным результатом.
 
 ## Загрузка и форматы
 
-`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса. Для доступа войдите или получите гостевую cookie. Передайте `conversation_id` из ответа `/api/v1/chat/route`, чтобы открыть приложение в существующем диалоге. Без него сервер создаёт новый диалог для текущего пользователя.
+`POST /api/data-explorer/sessions` принимает ровно один источник данных:
+
+- multipart-поле `file` — основной контракт;
+- **сырые байты** в теле запроса вместе с `?filename=sales.csv` — совместимый контракт;
+- `?fixture=sales.csv` или `?fixture=sales.json` с пустым телом — демонстрационные данные.
+
+Комбинации `file`+`filename`, `file`+`fixture` и `filename`+`fixture` отклоняются с `422`. Необязательный `conversation_id` из ответа `/api/v1/chat/route` открывает приложение в существующем диалоге; без него сервер создаёт новый диалог для текущего пользователя.
+
+Multipart-загрузка:
 
 ```powershell
 $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/auth/guest" -WebSession $session
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/sessions" -Form @{ file = Get-Item "fixtures/data-explorer/sales.csv" } -WebSession $session
+```
+
+Совместимая загрузка сырым телом:
+
+```powershell
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/sessions?filename=sales.csv" -InFile "fixtures/data-explorer/sales.csv" -ContentType "application/octet-stream" -WebSession $session
 ```
 
-Для демонстрации отправьте POST с `fixture=sales.csv` или `fixture=sales.json` и пустым телом.
+Для fixture:
 
-- UTF-8, необязательный BOM; CSV с запятой и заголовками или JSON-массив объектов с одинаковыми полями.
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/sessions?fixture=sales.csv" -WebSession $session
+```
+
+- UTF-8, необязательный BOM; CSV с запятой и заголовками или JSON-массив объектов с одинаковыми полями. Имя файла — не более 255 символов.
 - Не более 1 000 000 байт, 5000 строк и 50 колонок; имена от 1 до 100 символов без пробелов по краям, значения строк до 10 000 символов. Вложенные значения и повторные имена отклоняются.
 - CSV: пустое поле превращается в `null`; канонические числа без пробелов преобразуются в числа, идентификаторы с ведущими нулями остаются строками. JSON сохраняет типы скалярных значений. Целые числа ограничены безопасным диапазоном JavaScript (`±(2^53−1)`), NaN и бесконечности запрещены.
-- Некорректный файл возвращает `422`, файл сверх лимита — `413`. Исходные байты сохраняются без изменений, хэш SHA-256 вычисляется по ним.
+- Неподдерживаемое расширение или недопустимый `Content-Type` multipart-файла возвращают `415`, файл сверх лимита — `413`, пустой или иначе некорректный файл — `422`. Для совместимого raw-body контракта `Content-Type` заголовка не проверяется. Исходные байты сохраняются без изменений, хэш SHA-256 вычисляется по ним.
 
 ## Работа с состоянием
 
@@ -43,6 +68,7 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/ses
 
 | Запрос | Назначение |
 | --- | --- |
+| `POST /api/data-explorer/sessions` | Создать сессию из multipart `file`, raw body + `filename` или `fixture`; необязательный `conversation_id`. |
 | `GET /api/data-explorer/sessions/{id}` | Последняя версия. `?version=1` возвращает сохранённую предыдущую версию. |
 | `PUT /api/data-explorer/sessions/{id}` | Сохранить конфигурацию с `expected_version`; устаревшая версия возвращает `409` без перезаписи. |
 | `GET /api/data-explorer/sessions/{id}/handoff?version=2` | Вернуть только envelope и структурированный итог указанной версии для передачи общему runtime. |
