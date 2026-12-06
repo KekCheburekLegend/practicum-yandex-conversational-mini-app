@@ -1,0 +1,31 @@
+{
+  "title": "Параллельная разработка API и интерфейса",
+  "target_deadline_day": 12,
+  "tasks": [
+    {
+      "id": "api",
+      "title": "Спроектировать контракт API",
+      "assignee": "Backend",
+      "duration_days": 5,
+      "x": 120.0,
+      "y": 180.5
+    },
+    {
+      "id": "ui",
+      "title": "Собрать интерактивный прототип",
+      "assignee": "Frontend",
+      "duration_days": 3,
+      "x": 420.0,
+      "y": 180.5
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "api-ui",
+      "from_task_id": "api",
+      "to_task_id": "ui",
+      "relation": "finish_to_start",
+      "lag_days": -2
+    }
+  ]
+}
