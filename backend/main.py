@@ -10,11 +10,11 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.agents import router as agents_router
@@ -23,7 +23,7 @@ from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
 from core.security import CurrentUserDep, verify_conversation_access
 from explorer.app import router as explorer_router
-from models.tables import AppSession, Conversation, Dataset, Message, RouteTrace
+from models.tables import Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
 from project_planner.storage import Conflict as PlannerConflict, NotFound as PlannerNotFound
@@ -37,7 +37,6 @@ from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
 from services.agent_hub import OptionalAgentHub
 from services.ai_client import AIService
-from services.storage_s3 import S3Dep
 
 
 @asynccontextmanager
@@ -215,39 +214,6 @@ async def get_inspect_trace(
         raise HTTPException(status_code=404, detail="Сообщение для записи Inspect не найдено")
     await verify_conversation_access(msg.conversation_id, current_user, db)
     return trace
-
-
-@app.delete("/api/v1/conversations/{conversation_id}", status_code=204)
-async def delete_conversation(
-        conversation_id: str,
-        current_user: CurrentUserDep,
-        s3: S3Dep,
-        db: AsyncSession = Depends(get_db),
-):
-    conv = await verify_conversation_access(conversation_id, current_user, db)
-
-    # 1. Собираем s3_key файлов этого диалога до каскадного удаления
-    keys_res = await db.execute(
-        select(Dataset.s3_key).where(
-            Dataset.conversation_id == conv.id,
-            Dataset.s3_key.is_not(None),
-        )
-    )
-    candidate_keys = {row[0] for row in keys_res.all()}
-
-    await db.delete(conv)
-    await db.commit()
-
-    # 2. Удаляем из S3 только те файлы, на которые больше нет ссылок в других диалогах
-    for key in candidate_keys:
-        ref_count = await db.scalar(
-            select(func.count()).select_from(Dataset).where(Dataset.s3_key == key)
-        )
-        if ref_count == 0:
-            await s3.delete_file(key)
-
-    # ИСПРАВЛЕНО: явный Response(204) вместо неявного None.
-    return Response(status_code=204)
 
 
 app.include_router(auth_router)
