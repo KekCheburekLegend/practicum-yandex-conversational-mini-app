@@ -25,6 +25,7 @@ from explorer.app import router as explorer_router
 from models.tables import Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
+from registry.app import router as registry_router
 from router.neural import OnnxE5Router, RouterDep
 from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
@@ -179,6 +180,7 @@ async def get_inspect_trace(
 
 
 app.include_router(auth_router)
+app.include_router(registry_router)
 app.include_router(planner_router)
 app.include_router(explorer_router)
 app.include_router(runtime_router)
