@@ -1,4 +1,3 @@
-import secrets
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -45,20 +44,6 @@ def _issue_cookie_response(response: Response, user: User) -> AuthResponse:
             "role": user.role,
         }
     )
-
-
-@router.post("/guest", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-async def create_guest_session(response: Response, db: AsyncSession = Depends(get_db)):
-    suffix = secrets.token_hex(4)
-    guest = User(
-        username=f"guest_{suffix}",
-        display_name=f"Гость #{suffix.upper()}",
-        role="student",
-    )
-    db.add(guest)
-    await db.commit()
-    await db.refresh(guest)
-    return _issue_cookie_response(response, guest)
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)

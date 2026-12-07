@@ -70,7 +70,7 @@ CI-workflow: `.github/workflows/ci.yml` (PostgreSQL service + frontend tests/bui
 
 ## 5. Ручной сценарий
 
-1. Открыть Chat Shell — гостевая сессия создаётся автоматически.
+1. Открыть Chat Shell и войти (или зарегистрироваться) под тестовым пользователем.
 2. Отправить запрос, например «Посчитать продажи» или «Спланировать релиз».
 3. Запустить mini-app из карточки/вкладки:
    - Data Explorer: файл `.csv/.json` или фикстуры `sales.csv` / `sales.json`.

@@ -29,11 +29,12 @@ docker compose --profile object-storage up -d --wait
 
 ## Загрузка и форматы
 
-`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса. Для доступа войдите или получите гостевую cookie. Передайте `conversation_id` из ответа `/api/v1/chat/route`, чтобы открыть приложение в существующем диалоге. Без него сервер создаёт новый диалог для текущего пользователя.
+`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса. Для доступа войдите или зарегистрируйтесь. Передайте `conversation_id` из ответа `/api/v1/chat/route`, чтобы открыть приложение в существующем диалоге. Без него сервер создаёт новый диалог для текущего пользователя.
 
 ```powershell
 $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/auth/guest" -WebSession $session
+$body = @{ username = "student1"; display_name = "Студент"; password = "secret123" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/auth/register" -Body $body -ContentType "application/json" -WebSession $session
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/sessions?filename=sales.csv" -InFile "fixtures/data-explorer/sales.csv" -ContentType "application/octet-stream" -WebSession $session
 ```
 

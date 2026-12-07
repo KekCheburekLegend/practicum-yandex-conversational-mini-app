@@ -15,7 +15,7 @@ EXPLORER = "/api/data-explorer/sessions"
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, register_user):
     if os.getenv("RUNTIME_INTEGRATION_TESTS") != "1":
         pytest.skip("Set RUNTIME_INTEGRATION_TESTS=1 against a disposable migrated PostgreSQL database")
 
@@ -35,7 +35,7 @@ def api(monkeypatch):
 
     monkeypatch.setattr(main, "OnnxE5Router", TestRouter)
     with TestClient(main.app) as client:
-        assert client.post("/api/v1/auth/guest").status_code == 201
+        register_user(client)
         yield client
 
 
