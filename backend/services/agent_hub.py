@@ -141,7 +141,11 @@ def _build_agent_messages(ctx: AgentSessionContext) -> list[dict[str, str]]:
         "аргументов и не добавляй поля, которых нет в схеме. Для критических операций "
         "(удаление, массовое изменение, экспорт) инструмент сам запросит подтверждение. "
         "Дай краткий комментарий на русском языке и не придумывай данные, "
-        "которых нет в состоянии."
+        "которых нет в состоянии.\n"
+        "ВАЖНО: перед добавлением новых сущностей (задач, зависимостей, связей) "
+        "проверь, что их id ещё не заняты в current_state. Если id занят — "
+        "используй следующий свободный (например, d3, d4, ...). Не переиспользуй "
+        "существующие id."
     )
     user_prompt = (
         f"Инструкция пользователя: {ctx.user_instruction}\n"
@@ -155,10 +159,10 @@ def _build_agent_messages(ctx: AgentSessionContext) -> list[dict[str, str]]:
 
 
 def _proposals_from_tool_calls(
-    tool_calls: list[ToolCall],
-    *,
-    agent_id: str,
-    allowed_actions: set[str],
+        tool_calls: list[ToolCall],
+        *,
+        agent_id: str,
+        allowed_actions: set[str],
 ) -> tuple[list[ProposedOperation], list[str]]:
     proposals: list[ProposedOperation] = []
     warnings: list[str] = []
@@ -250,10 +254,10 @@ class OpenAISDKAgent(BaseCollaborativeAgent):
     """Агент на официальном OpenAI SDK с function/tool calling."""
 
     def __init__(
-        self,
-        ai_service: AIService,
-        agent_id: str = "openai-sdk",
-        supported_apps: list[str] | None = None,
+            self,
+            ai_service: AIService,
+            agent_id: str = "openai-sdk",
+            supported_apps: list[str] | None = None,
     ):
         self.ai_service = ai_service
         self.agent_id = agent_id
@@ -291,16 +295,16 @@ class OpenAICompatibleAgent(BaseCollaborativeAgent):
     """
 
     def __init__(
-        self,
-        agent_id: str,
-        base_url: str,
-        api_key: str,
-        model: str,
-        supported_apps: list[str] | None = None,
-        *,
-        http_client: httpx.AsyncClient | None = None,
-        timeout: float = 30.0,
-        extra_body: dict[str, Any] | None = None,
+            self,
+            agent_id: str,
+            base_url: str,
+            api_key: str,
+            model: str,
+            supported_apps: list[str] | None = None,
+            *,
+            http_client: httpx.AsyncClient | None = None,
+            timeout: float = 30.0,
+            extra_body: dict[str, Any] | None = None,
     ):
         if not base_url.strip():
             raise ValueError("base_url обязателен для OpenAICompatibleAgent")
@@ -384,14 +388,14 @@ class OpenAICompatibleAgent(BaseCollaborativeAgent):
 
 class WebhookAgent(BaseCollaborativeAgent):
     def __init__(
-        self,
-        agent_id: str,
-        endpoint_url: str,
-        supported_apps: list[str] | None = None,
-        api_token: str = "",
-        *,
-        http_client: httpx.AsyncClient | None = None,
-        timeout: float = 30.0,
+            self,
+            agent_id: str,
+            endpoint_url: str,
+            supported_apps: list[str] | None = None,
+            api_token: str = "",
+            *,
+            http_client: httpx.AsyncClient | None = None,
+            timeout: float = 30.0,
     ):
         self.agent_id = agent_id
         self.endpoint_url = endpoint_url.rstrip("/")
@@ -428,10 +432,10 @@ class WebhookAgent(BaseCollaborativeAgent):
 
 class OptionalAgentHub:
     def __init__(
-        self,
-        ai_service: AIService | None = None,
-        *,
-        http_client: httpx.AsyncClient | None = None,
+            self,
+            ai_service: AIService | None = None,
+            *,
+            http_client: httpx.AsyncClient | None = None,
     ):
         self.enabled = os.getenv(
             "ENABLE_AGENT_COLLABORATION", "false"
@@ -465,8 +469,8 @@ class OptionalAgentHub:
         elif provider in {"api", "openai-compatible", "compatible", "http"}:
             api_key = os.getenv("AGENT_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
             base_url = (
-                os.getenv("AGENT_API_BASE_URL", "").strip()
-                or os.getenv("OPENAI_BASE_URL", "").strip()
+                    os.getenv("AGENT_API_BASE_URL", "").strip()
+                    or os.getenv("OPENAI_BASE_URL", "").strip()
             )
             if not base_url:
                 logger.warning("AGENT_PROVIDER=%s, но AGENT_API_BASE_URL не задан", provider)
