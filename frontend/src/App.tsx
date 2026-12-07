@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import styles from './App.module.css';
+import { AuthPanel } from './auth/AuthPanel';
+import { AppearancePanel } from './settings/AppearancePanel';
+import { useAppearance } from './settings/useAppearance';
 import {
   getConversationHistory,
-  guestLogin,
+  me,
+  ApiError,
   listConversations,
   routeMessage,
 } from './api';
@@ -22,7 +26,7 @@ import { describeError, type MiniAppSession } from './apps/types';
 import type { Inspection } from './renderer/schema';
 import type { UIAction } from './renderer/SchemaRenderer';
 
-type ConnectionState = 'checking' | 'online' | 'offline';
+type ConnectionState = 'checking' | 'online' | 'offline' | 'unauthenticated';
 type HistoryMode = 'remote' | 'local';
 type ChatRole = 'user' | 'studio';
 
@@ -267,10 +271,11 @@ export function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [activeApp, setActiveApp] = useState<AppId>('data-explorer');
+  const [authAttempt, setAuthAttempt] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [theme, setTheme] = useState('dark');
-  const [accent, setAccent] = useState('#8b5cf6');
+  const { theme, accent, light, setTheme, setAccent } = useAppearance();
+
   const [user, setUser] = useState<User | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('checking');
   const [historyMode, setHistoryMode] = useState<HistoryMode>('local');
@@ -306,7 +311,7 @@ export function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const currentUser = await guestLogin();
+        const currentUser = await me();
         if (cancelled) return;
         setUser(currentUser);
         setConnection('online');
@@ -322,9 +327,9 @@ export function App() {
         } catch {
           if (!cancelled) setHistoryMode('local');
         }
-      } catch {
+      } catch (error) {
         if (!cancelled) {
-          setConnection('offline');
+          setConnection(error instanceof ApiError && error.status === 401 ? 'unauthenticated' : 'offline');
           setHistoryMode('local');
         }
       }
@@ -332,7 +337,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authAttempt]);
 
   useEffect(() => {
     endOfMessages.current?.scrollIntoView({ block: 'nearest' });
@@ -684,7 +689,7 @@ export function App() {
   const ApplicationComponent = application.component;
 
   return (
-    <div className={`${styles.shell} ${theme === 'light' ? styles.light : ''}`}
+    <div className={`${styles.shell} ${light ? styles.light : ''}`}
       style={{ '--accent': accent } as CSSProperties}>
       <aside className={styles.rail} aria-label="Разделы Studio">
         <span className={styles.logo} aria-label="Studio">S</span>
@@ -723,23 +728,10 @@ export function App() {
             className={`${styles.demo} ${connection === 'offline' ? styles.demoOffline : ''}`}
             title={user ? `${user.display_name} (${user.username})` : 'Локальная демонстрация'}
           >
-            {connection === 'checking' ? 'Подключение…' : connection === 'online' ? 'Онлайн' : 'Офлайн-демо'}
+            {connection === 'checking' ? 'Подключение…' : connection === 'online' ? 'Онлайн' : connection === 'unauthenticated' ? 'Нужен вход' : 'Офлайн-демо'}
           </span>
         </header>
-        {settingsOpen ? <section className={styles.settings} aria-labelledby="settings-title">
-          <h1 id="settings-title">Персонализация</h1>
-          <p>Оформление рабочего пространства</p>
-          <fieldset><legend>Режим интерфейса</legend><div className={styles.choices}>
-            <button aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>☾ Тёмная</button>
-            <button aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>☀ Светлая</button>
-          </div></fieldset>
-          <fieldset><legend>Цвет темы</legend><div className={styles.choices}>
-            {[['#8b5cf6', 'Фиолетовый'], ['#0891b2', 'Голубой'], ['#059669', 'Зелёный']].map(([color, name]) =>
-              <button key={color} aria-pressed={accent === color} onClick={() => setAccent(color)}>
-                <span style={{ color }}>●</span> {name}</button>)}
-          </div></fieldset>
-          <button className={styles.newChat} onClick={() => setSettingsOpen(false)}>Вернуться в чат</button>
-        </section> : <div className={styles.workspace}>
+        {connection === 'unauthenticated' ? <AuthPanel onAuthenticated={() => { setConnection('checking'); setAuthAttempt(value => value + 1); }} /> : settingsOpen ? <AppearancePanel theme={theme} accent={accent} setTheme={setTheme} setAccent={setAccent} onClose={() => setSettingsOpen(false)} /> : <div className={styles.workspace}>
           <section className={styles.chat} aria-label="Чат">
             <div className={styles.messages}>
               {conversation.loading && <p className={styles.notice} role="status">Загружаю историю диалога…</p>}
