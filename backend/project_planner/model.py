@@ -13,6 +13,13 @@ MAX_STATE_VERSION = (2 ** 53) - 1
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Version = Annotated[StrictInt, Field(ge=1, le=MAX_STATE_VERSION)]
+FixtureName = Literal[
+    "web-release",
+    "sprint-clean",
+    "deadline-conflict",
+    "cycle-conflict",
+    "overlap-conflict",
+]
 
 
 class Model(BaseModel):
@@ -24,6 +31,23 @@ class Task(Model):
     title: Title
     assignee: Title = "Unassigned"
     duration_days: int = Field(strict=True, ge=1, le=365)
+    # Необязательные поля для импорта уже составленного расписания.
+    # Планировщик по-прежнему вычисляет start_day/end_day через CPM,
+    # а эти значения используются как исходные данные/подсказки.
+    start_day: int | None = Field(default=None, strict=True, ge=0)
+    end_day: int | None = Field(default=None, strict=True, ge=0)
+    deadline_day: int | None = Field(default=None, strict=True, ge=0)
+    # Координаты карточки задачи на графе, условная сетка 0..10000.
+    x: float | None = Field(default=None, ge=0, le=10000, allow_inf_nan=False)
+    y: float | None = Field(default=None, ge=0, le=10000, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def valid_day_ranges(self) -> Self:
+        if self.start_day is not None and self.end_day is not None and self.end_day < self.start_day:
+            raise ValueError("end_day не может быть меньше start_day")
+        if self.start_day is not None and self.deadline_day is not None and self.deadline_day < self.start_day:
+            raise ValueError("deadline_day не может быть меньше start_day")
+        return self
 
 
 class Dependency(Model):
@@ -80,7 +104,7 @@ class StateEnvelope(Model):
 
 class FixtureInput(Model):
     kind: Literal["fixture"]
-    fixture: Literal["web-release", "sprint-clean"]
+    fixture: FixtureName
 
 
 class StructuredInput(Model):
@@ -147,3 +171,4 @@ class ActionRequest(Model):
 
 class Decision(Model):
     decision: Literal["approve", "reject"]
+    expected_version: Version

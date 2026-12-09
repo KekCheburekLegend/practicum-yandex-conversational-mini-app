@@ -1,0 +1,418 @@
+{
+  "app_id": "research-board",
+  "app_version": "1.0.0",
+  "state_schema_version": "1.0",
+  "title": "Research Board",
+  "description": "Интерактивная доска источников, утверждений (claims), доказательств (evidence) и противоречий; связывает тезисы с источниками и выявляет неподтверждённые утверждения.",
+  "intents": [
+    "проверить утверждения и тезисы по источникам и цитатам",
+    "найти противоречия и логические ошибки между статьями",
+    "собрать доказательную базу аргументы за и против гипотезы",
+    "выявить неподтверждённые утверждения без ссылок на доске исследования",
+    "verify claims evidence contradictions citations on research board"
+  ],
+  "examples": [
+    "Найди противоречия в тексте",
+    "Проверь факты и источники",
+    "Выдели утверждения без ссылок",
+    "Собери доказательства за и против",
+    "Проверь эту статью на валидность, там нет ссылок, перенеси всё на доску",
+    "Сравни научные публикации и найди противоречия в аргументах",
+    "Какие тезисы в этом отчёте ничем не подтверждены",
+    "Аудит аргументации за и против гипотезы с опорой на цитаты",
+    "Сопоставь два исследования и выяви расхождения в выводах",
+    "Привяжи цитаты из статей к основным утверждениям",
+    "Разбери этот материал на факты, источники и спорные тезисы",
+    "Есть ли в тексте голословные заявления без доказательной базы",
+    "Помоги разрешить противоречие между двумя источниками",
+    "Сформируй карту аргументов и контраргументов по теме",
+    "Проверь достоверность выводов в аналитической записке",
+    "Открой исследовательскую доску для проверки фактов",
+    "Разложи аргументы сторон и покажи, какие из них подтверждены данными",
+    "Найди логические нестыковки и конфликтующие утверждения в документах",
+    "Check the sources and verify if there are any contradictions in this text",
+    "Find claims without sources and unsupported assertions",
+    "Verify claims and link quotes to evidence on the research board",
+    "Compare conflicting studies and resolve contradictions",
+    "В одном отчёте пишут про рост эффективности на 30%, а в другом про падение — разберись, кому верить",
+    "Проверь, не выдуманы ли эти статистические данные и откуда они взяты",
+    "Нужно подготовить обзор литературы с подтверждением каждого тезиса ссылкой на первоисточник",
+    "Выдели в тексте места, где автор делает громкие выводы без опоры на факты",
+    "Сведи аргументы двух экспертов по поводу внедрения ИИ и покажи точки расхождения",
+    "Какие из этих утверждений можно считать доказанными, а какие остаются спорными",
+    "Найди слабые места и недоказанные предпосылки в этой аналитической справке",
+    "Собери все цитаты за и против новой методики в единую структуру",
+    "Проверь обоснованность каждого пункта в презентации перед защитой перед руководством",
+    "Есть две статьи с противоположными выводами по экологии — помоги зафиксировать противоречие",
+    "Отдели проверенные факты от субъективных оценок автора в этом документе",
+    "Помоги систематизировать источники и привязать к ним ключевые тезисы исследования",
+    "Проведи фактчекинг текста и отметь все заявления без подтверждения",
+    "Какие аргументы оппонентов опровергаются свежими исследованиями",
+    "Сформируй доказательную базу для обоснования нашей гипотезы перед заказчиком"
+  ],
+   "short_triggers": [
+    "проверь факты",
+    "проверь источники",
+    "найди противоречия",
+    "есть ли противоречия",
+    "проверь текст",
+    "фактчекинг",
+    "доказательства",
+    "утверждения без ссылок",
+    "доска исследования",
+    "research board",
+    "проверь статью",
+    "аргументы за и против"
+  ],
+  "endpoints": {
+    "base_path": "/api/research-board/sessions",
+    "launch": "POST /api/research-board/sessions",
+    "get_state": "GET /api/research-board/sessions/{session_id}",
+    "apply_action": "POST /api/research-board/sessions/{session_id}/actions",
+    "confirm_action": "POST /api/research-board/sessions/{session_id}/confirmations/{confirmation_id}",
+    "handoff": "GET /api/research-board/sessions/{session_id}/handoff",
+    "audit": "GET /api/research-board/sessions/{session_id}/audit",
+    "rollback": "POST /api/research-board/sessions/{session_id}/rollback/{version}"
+  },
+  "launch_modes": [
+    {
+      "kind": "fixture",
+      "default": "urban-trees",
+      "allowed": [
+        "urban-trees"
+      ]
+    },
+    {
+      "kind": "structured"
+    }
+  ],
+  "allowed_actions": [
+    {
+      "action": "add_claim",
+      "description": "Добавить новое утверждение (claim) на исследовательскую доску",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "claim"
+        ],
+        "properties": {
+          "action": {
+            "const": "add_claim"
+          },
+          "claim": {
+            "type": "object",
+            "required": [
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 600
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "update_claim",
+      "description": "Обновить текст существующего утверждения",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "claim"
+        ],
+        "properties": {
+          "action": {
+            "const": "update_claim"
+          },
+          "claim": {
+            "type": "object",
+            "required": [
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 600
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "delete_claim",
+      "description": "Удалить утверждение и все связанные с ним связи с доски",
+      "requires_confirmation": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "claim_id"
+        ],
+        "properties": {
+          "action": {
+            "const": "delete_claim"
+          },
+          "claim_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "action": "add_source",
+      "description": "Добавить источник (статью, отчёт, документ)",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "source"
+        ],
+        "properties": {
+          "action": {
+            "const": "add_source"
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "url"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "add_evidence",
+      "description": "Добавить цитату или фрагмент доказательства с привязкой к источнику",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "evidence"
+        ],
+        "properties": {
+          "action": {
+            "const": "add_evidence"
+          },
+          "evidence": {
+            "type": "object",
+            "required": [
+              "id",
+              "source_id",
+              "excerpt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "source_id": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "locator": {
+                "type": "string",
+                "maxLength": 500
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "add_link",
+      "description": "Связать доказательство (evidence) с утверждением (claim) как поддерживающее или противоречащее",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "link"
+        ],
+        "properties": {
+          "action": {
+            "const": "add_link"
+          },
+          "link": {
+            "type": "object",
+            "required": [
+              "id",
+              "from_id",
+              "to_claim_id",
+              "relation"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "from_type": {
+                "type": "string",
+                "enum": [
+                  "evidence",
+                  "claim"
+                ],
+                "default": "evidence"
+              },
+              "from_id": {
+                "type": "string"
+              },
+              "to_claim_id": {
+                "type": "string"
+              },
+              "relation": {
+                "type": "string",
+                "enum": [
+                  "supports",
+                  "contradicts"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "remove_link",
+      "description": "Удалить одну связь между утверждением и доказательством",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "link_id"
+        ],
+        "properties": {
+          "action": {
+            "const": "remove_link"
+          },
+          "link_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "action": "bulk_delete_links",
+      "description": "Массово удалить несколько связей с доски",
+      "requires_confirmation": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "link_ids"
+        ],
+        "properties": {
+          "action": {
+            "const": "bulk_delete_links"
+          },
+          "link_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2
+          }
+        }
+      }
+    },
+    {
+      "action": "set_resolution",
+      "description": "Зафиксировать разрешение противоречия по противоречащей связи",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "link_id",
+          "resolution"
+        ],
+        "properties": {
+          "action": {
+            "const": "set_resolution"
+          },
+          "link_id": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "resolved"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 600
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "export",
+      "description": "Экспортировать текущее состояние исследовательской доски",
+      "requires_confirmation": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "const": "export"
+          }
+        }
+      }
+    }
+  ],
+  "ui_primitives": [
+    "card",
+    "text",
+    "filter",
+    "form",
+    "source_link",
+    "table"
+  ]
+}

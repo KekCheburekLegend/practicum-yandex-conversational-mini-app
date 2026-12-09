@@ -1,3 +1,5 @@
+import os
+
 from core import config
 from collections.abc import AsyncGenerator
 from sqlalchemy.orm import DeclarativeBase
@@ -10,9 +12,11 @@ class Base(DeclarativeBase):
     pass
 
 
+SQL_ECHO = os.getenv("SQL_ECHO", "false").lower() == "true"
+
 app_engine: AsyncEngine = create_async_engine(
     config.POSTGRES_URL,
-    echo=True,
+    echo=SQL_ECHO,
     hide_parameters=True,
     pool_pre_ping=True,
     pool_size=10,
@@ -28,7 +32,7 @@ app_engine: AsyncEngine = create_async_engine(
 
 heavy_engine: AsyncEngine = create_async_engine(
     config.POSTGRES_URL,
-    echo=True,
+    echo=SQL_ECHO,
     hide_parameters=True,
     pool_pre_ping=True,
     pool_size=3,

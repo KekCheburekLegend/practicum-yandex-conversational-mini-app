@@ -10,13 +10,14 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.agents import router as agents_router
 from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
@@ -25,40 +26,64 @@ from explorer.app import router as explorer_router
 from models.tables import Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
+from project_planner.storage import Conflict as PlannerConflict, NotFound as PlannerNotFound
+from registry.app import router as registry_router
+from research_board.app import router as board_router
+from research_board.board import InvalidAction as BoardInvalidAction
+from research_board.storage import Conflict as BoardConflict, NotFound as BoardNotFound
+from router.factory import build_router
 from router.neural import OnnxE5Router, RouterDep
-
-ONNX_DIR = Path(os.getenv("ONNX_ARTIFACT_DIR", str(BASE_DIR / "artifacts" / "e5_small_onnx_int8")))
+from runtime.app import router as runtime_router
+from runtime.conversations import router as conversations_router
+from services.agent_hub import OptionalAgentHub
+from services.ai_client import AIService
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 1. Инициализация, автозагрузка с Hugging Face (если нужно) и прогрев ONNX INT8 модели
-    neural_router = OnnxE5Router(
-        artifact_dir=ONNX_DIR,
-        hf_repo_id=os.getenv("HF_ROUTER_REPO", "KekCheburekLegend/practicum-yandex-conversational-mini-app"),
-        threshold=float(os.getenv("ROUTER_THRESHOLD", "0.65")),
-        margin=float(os.getenv("ROUTER_MARGIN", "0.15")),
-    )
-    neural_router.route("warmup")
-    app.state.router = neural_router
+    # 1. Роутер выбирается фабрикой: auto/rule работают без сети и модели,
+    #    ONNX используется только при наличии полного локального комплекта.
+    app.state.router = build_router(OnnxE5Router)
+    app.state.router.route("warmup")
 
-    yield
+    # 2. Опциональный ИИ-слой: обычный чат и ИИ-соавтор mini-app.  Без ключа
+    #    сервисы создаются в выключенном состоянии и не мешают работе.
+    ai_service = AIService()
+    app.state.ai_service = ai_service
+    app.state.agent_hub = OptionalAgentHub(ai_service=ai_service)
 
-    # 2. Корректное закрытие обоих пулов БД при остановке сервера
-    await app_engine.dispose()
-    await heavy_engine.dispose()
+    try:
+        yield
+    finally:
+        # 3. Корректное закрытие ИИ-клиентов и обоих пулов БД.
+        await app.state.agent_hub.aclose()
+        await ai_service.aclose()
+        await app_engine.dispose()
+        await heavy_engine.dispose()
 
 
 app = FastAPI(
     title="Conversational Mini-App Studio",
-    description="Самостоятельная платформа без интеграции с ChatGPT/OpenAI.",
+    description=(
+        "Самостоятельная платформа с детерминированным router и опциональным "
+        "ИИ-слоем (чат и соавтор mini-app)."
+    ),
     version="1.0.0",
     lifespan=lifespan,
 )
 
+FRONTEND_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "FRONTEND_ORIGINS",
+        "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # исправить CORS под прод
+    allow_origins=FRONTEND_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -73,8 +98,12 @@ class ChatRouteRequest(BaseModel):
 
 
 @app.get("/health")
-async def healthcheck():
-    return {"status": "ok", "router": "e5-small-attn-int8-hf"}
+async def healthcheck(request: Request):
+    router = getattr(request.app.state, "router", None)
+    return {
+        "status": "ok",
+        "router": getattr(router, "model_version", "not-initialised"),
+    }
 
 
 @app.post("/api/v1/chat/route")
@@ -83,6 +112,15 @@ async def route_chat_message(
         router: RouterDep,
         current_user: CurrentUserDep,
 ):
+    launch_endpoints = {
+        "data-explorer": "/api/data-explorer/sessions",
+        "research-board": "/api/research-board/sessions",
+        "project-planner": "/api/project-planner/sessions",
+    }
+
+    if payload.manual_app_id and payload.manual_app_id not in launch_endpoints:
+        raise HTTPException(status_code=422, detail=f"Неизвестный manual_app_id: '{payload.manual_app_id}'")
+
     t0 = time.perf_counter()
     outcome = await asyncio.to_thread(
         router.route,
@@ -107,7 +145,12 @@ async def route_chat_message(
 
         valid_dataset_id = None
         if payload.dataset_id:
-            d_res = await db.execute(select(Dataset).where(Dataset.id == payload.dataset_id))
+            d_res = await db.execute(
+                select(Dataset).where(
+                    Dataset.id == payload.dataset_id,
+                    Dataset.conversation_id == conv.id,
+                )
+            )
             if d_res.scalar_one_or_none():
                 valid_dataset_id = payload.dataset_id
 
@@ -134,12 +177,6 @@ async def route_chat_message(
         db.add(trace)
         await db.commit()
         await db.refresh(trace)
-
-        launch_endpoints = {
-            "data-explorer": "/api/data-explorer/sessions",
-            "research-board": "/api/research-board/sessions",
-            "project-planner": "/api/project-planner/sessions",
-        }
 
         return {
             "conversation_id": conv.id,
@@ -171,26 +208,39 @@ async def get_inspect_trace(
         raise HTTPException(status_code=404, detail="Запись Inspect не найдена")
 
     msg_res = await db.execute(select(Message).where(Message.id == trace.message_id))
-    msg = msg_res.scalar_one()
+    # ИСПРАВЛЕНО: scalar_one() бросал NoResultFound (500) при битой ссылке.
+    msg = msg_res.scalar_one_or_none()
+    if msg is None:
+        raise HTTPException(status_code=404, detail="Сообщение для записи Inspect не найдено")
     await verify_conversation_access(msg.conversation_id, current_user, db)
     return trace
 
 
 app.include_router(auth_router)
+app.include_router(agents_router)
+app.include_router(registry_router)
 app.include_router(planner_router)
 app.include_router(explorer_router)
+app.include_router(board_router)
+app.include_router(runtime_router)
+app.include_router(conversations_router)
 
 
+@app.exception_handler(PlannerNotFound)
+@app.exception_handler(BoardNotFound)
 @app.exception_handler(StoreNotFound)
-async def not_found_handler(_, exc: StoreNotFound):
+async def not_found_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=404)
 
 
+@app.exception_handler(PlannerConflict)
+@app.exception_handler(BoardConflict)
 @app.exception_handler(StoreConflict)
-async def conflict_handler(_, exc: StoreConflict):
+async def conflict_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 @app.exception_handler(PlannerInvalidAction)
+@app.exception_handler(BoardInvalidAction)
 async def invalid_action_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=422)

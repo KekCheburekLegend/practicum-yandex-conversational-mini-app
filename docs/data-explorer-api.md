@@ -16,17 +16,25 @@ python -m alembic -c backend/alembic.ini upgrade head
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Если `.env` уже настроен, используйте его. В Swagger на `http://127.0.0.1:8000/docs` есть группа **Data Explorer**. Общему серверу нужны артефакты ONNX-маршрутизатора. При первом запуске сервер загружает их из `HF_ROUTER_REPO`, если они отсутствуют в `ONNX_ARTIFACT_DIR`.
+Если `.env` уже настроен, используйте его. По умолчанию `USE_S3=false`, поэтому исходные байты хранятся в PostgreSQL и S3 не требуется. Для дополнительного объектного хранилища RustFS запустите профиль и включите S3 в `.env`:
+
+```powershell
+docker compose --profile object-storage up -d --wait
+# В .env: USE_S3=true
+```
+
+В Swagger на `http://127.0.0.1:8000/docs` есть группа **Data Explorer**. По умолчанию `ROUTER_BACKEND=auto`: сервер запускается без сети и использует офлайн-роутер, если в `ONNX_ARTIFACT_DIR` нет полного комплекта артефактов. ONNX включается автоматически только при наличии `model_int8.onnx`, `router_meta.json` и `tokenizer.json`; для явной загрузки из `HF_ROUTER_REPO` задайте `ROUTER_BACKEND=onnx` и `ROUTER_ALLOW_DOWNLOAD=true`. Подробности — в [router.md](router.md).
 
 Для интеграционных тестов направьте `POSTGRES_*` в отдельную тестовую базу, примените миграции, установите `requirements-dev.txt` и выполните `$env:EXPLORER_INTEGRATION_TESTS = '1'`, затем `python -m pytest -q`. Тесты используют общий FastAPI и PostgreSQL, а предсказание ONNX заменяют фиксированным результатом.
 
 ## Загрузка и форматы
 
-`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса. Для доступа войдите или получите гостевую cookie. Передайте `conversation_id` из ответа `/api/v1/chat/route`, чтобы открыть приложение в существующем диалоге. Без него сервер создаёт новый диалог для текущего пользователя.
+`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса. Для доступа войдите или зарегистрируйтесь. Передайте `conversation_id` из ответа `/api/v1/chat/route`, чтобы открыть приложение в существующем диалоге. Без него сервер создаёт новый диалог для текущего пользователя.
 
 ```powershell
 $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/auth/guest" -WebSession $session
+$body = @{ username = "student1"; display_name = "Студент"; password = "secret123" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/auth/register" -Body $body -ContentType "application/json" -WebSession $session
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/sessions?filename=sales.csv" -InFile "fixtures/data-explorer/sales.csv" -ContentType "application/octet-stream" -WebSession $session
 ```
 

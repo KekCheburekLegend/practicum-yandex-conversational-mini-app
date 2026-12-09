@@ -1,0 +1,4 @@
+{
+  "fixture": "deadline-conflict",
+  "conflicts": ["deadline_overrun"]
+}

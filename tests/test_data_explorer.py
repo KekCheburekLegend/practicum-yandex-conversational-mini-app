@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import os
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -8,19 +9,20 @@ import asyncpg
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import main
 from explorer.dataset import MAX_BYTES
 from explorer.ui import UISchema
-from router.neural import RouteOutcome
 
 SESSIONS = "/api/data-explorer/sessions"
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "data-explorer"
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, register_user):
     if os.getenv("EXPLORER_INTEGRATION_TESTS") != "1":
         pytest.skip("Set EXPLORER_INTEGRATION_TESTS=1 against a disposable migrated PostgreSQL database")
+
+    from backend import main
+    from router.neural import RouteOutcome
 
     class TestRouter:
         def __init__(self, **kwargs):
@@ -34,7 +36,7 @@ def api(monkeypatch):
 
     monkeypatch.setattr(main, "OnnxE5Router", TestRouter)
     with TestClient(main.app) as client:
-        assert client.post("/api/v1/auth/guest").status_code == 201
+        register_user(client)
         yield client
 
 
@@ -94,7 +96,7 @@ def test_chat_route_to_explorer_with_postgres(api, filename):
     ("a.json", b"{}", 422), ("a.json", b'[{"a":1},{"b":2}]', 422),
     ("a.json", b'[{"a":1,"a":2}]', 422), ("a.json", b'[{"a":{"b":2}}]', 422),
     ("a.json", b'[{"a":NaN}]', 422), ("a.json", br'[{"a":"\ud800"}]', 422),
-    ("a.json", b'[{"a":9007199254740992}]', 422), ("a.txt", b"hello", 422),
+    ("a.json", b'[{"a":9007199254740992}]', 422), ("a.txt", b"hello", 415),
     ("a.csv", b"a\n" + b"1" * MAX_BYTES, 413),
 ])
 def test_invalid_upload_returns_error(api, filename, raw, status):
@@ -103,7 +105,57 @@ def test_invalid_upload_returns_error(api, filename, raw, status):
     assert response.json()["detail"]
 
 
-def test_concurrent_updates_and_conversation_permissions(api):
+def test_multipart_upload_same_flow(api):
+    raw = (FIXTURES / "sales.csv").read_bytes()
+    created = api.post(SESSIONS, files={"file": ("sales.csv", raw, "text/csv")})
+    assert created.status_code == 201
+    initial = created.json()
+    session_url = SESSIONS + "/" + initial["state"]["session_id"]
+    ds = initial["state"]["payload"]["dataset"]
+    assert ds["filename"] == "sales.csv"
+    assert ds["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert initial["state"]["payload"]["aggregates"]["sums"]["amount"] == 600
+    UISchema.model_validate(initial["ui_schema"])
+
+    config = {
+        "filters": [{"column": "category", "operator": "eq", "value": "книги"}],
+        "group_by": "category",
+        "what_if": {"column": "amount", "operation": "multiply", "value": 1.1},
+    }
+    saved = api.put(session_url, json={"expected_version": 1, "configuration": config})
+    assert saved.status_code == 200
+    assert saved.json()["state"]["payload"]["aggregates"]["sums"]["amount"] == 440
+    assert api.get(session_url + "?version=1").json() == initial
+
+
+def test_upload_source_combinations_are_rejected(api):
+    raw = (FIXTURES / "sales.csv").read_bytes()
+    multipart = {"file": ("sales.csv", raw, "text/csv")}
+    assert api.post(SESSIONS, params={"filename": "sales.csv"}, files=multipart).status_code == 422
+    assert api.post(SESSIONS, params={"fixture": "sales.csv"}, files=multipart).status_code == 422
+    assert api.post(SESSIONS, params={
+        "filename": "sales.csv", "fixture": "sales.csv",
+    }, content=b"").status_code == 422
+
+
+def test_multipart_rejects_unsupported_content_type(api):
+    response = api.post(SESSIONS, files={"file": ("a.csv", b"a\n1\n", "application/x-msdownload")})
+    assert response.status_code == 415
+    assert response.json()["detail"]
+
+
+def test_direct_launch_creates_client_generated_conversation(api):
+    conversation_id = str(uuid.uuid4())
+    created = api.post(SESSIONS, params={
+        "fixture": "sales.csv",
+        "conversation_id": conversation_id,
+    })
+    assert created.status_code == 201, created.text
+    assert created.json()["state"]["conversation_id"] == conversation_id
+    assert api.get(f"/api/v1/conversations/{conversation_id}/history").status_code == 200
+
+
+def test_concurrent_updates_and_conversation_permissions(api, register_user):
     assert api.post(SESSIONS, params={"fixture": "sales.csv"}, content=b"unexpected").status_code == 422
     created = api.post(SESSIONS, params={"fixture": "sales.csv"})
     assert created.status_code == 201
@@ -118,7 +170,7 @@ def test_concurrent_updates_and_conversation_permissions(api):
     assert sorted(results) == [200, 409]
     api.cookies.clear()
     assert api.get(url).status_code == 401
-    assert api.post("/api/v1/auth/guest").status_code == 201
+    register_user(api, prefix="other")
     assert api.get(url).status_code == 403
     assert api.put(url, json=update).status_code == 403
     assert api.get(url + "/handoff").status_code == 403
