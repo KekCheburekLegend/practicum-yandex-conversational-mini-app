@@ -16,11 +16,7 @@ BASE = "/api/project-planner/sessions"
 
 
 @pytest.fixture()
-<<<<<<< HEAD
-def api(monkeypatch):
-=======
 def api(monkeypatch, register_user):
->>>>>>> dev
     if os.getenv("PLANNER_INTEGRATION_TESTS") != "1":
         pytest.skip("Set PLANNER_INTEGRATION_TESTS=1 against a disposable migrated PostgreSQL database")
 
@@ -40,11 +36,7 @@ def api(monkeypatch, register_user):
 
     monkeypatch.setattr(main, "OnnxE5Router", TestRouter)
     with TestClient(main.app) as client:
-<<<<<<< HEAD
-        assert client.post("/api/v1/auth/guest").status_code == 201
-=======
         register_user(client)
->>>>>>> dev
         yield client
 
 
