@@ -230,13 +230,9 @@ def test_factory_auto_without_artifacts_stays_offline(monkeypatch, tmp_path):
     def fail_download(*args, **kwargs):
         raise AssertionError("auto mode must never call Hugging Face")
 
-<<<<<<< HEAD
-    monkeypatch.setattr(neural, "snapshot_download", fail_download)
-=======
     # The source RAG router downloads via hf_hub_download; guard the symbol that
     # actually exists so auto mode still cannot reach the network.
     monkeypatch.setattr(neural, "hf_hub_download", fail_download)
->>>>>>> dev
 
     assert isinstance(build_router(), RuleBasedRouter)
     assert isinstance(build_router(OnnxE5Router), RuleBasedRouter)
