@@ -10,19 +10,20 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.agents import router as agents_router
 from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
 from core.security import CurrentUserDep, verify_conversation_access
 from explorer.app import router as explorer_router
-from models.tables import AppSession, Conversation, Dataset, Message, RouteTrace
+from models.tables import Conversation, Dataset, Message, RouteTrace
 from project_planner.app import router as planner_router
 from project_planner.planner import InvalidAction as PlannerInvalidAction
 from project_planner.storage import Conflict as PlannerConflict, NotFound as PlannerNotFound
@@ -34,7 +35,8 @@ from router.factory import build_router
 from router.neural import OnnxE5Router, RouterDep
 from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
-from services.storage_s3 import S3Dep
+from services.agent_hub import OptionalAgentHub
+from services.ai_client import AIService
 
 
 @asynccontextmanager
@@ -44,16 +46,28 @@ async def lifespan(app: FastAPI):
     app.state.router = build_router(OnnxE5Router)
     app.state.router.route("warmup")
 
-    yield
+    # 2. Опциональный ИИ-слой: обычный чат и ИИ-соавтор mini-app.  Без ключа
+    #    сервисы создаются в выключенном состоянии и не мешают работе.
+    ai_service = AIService()
+    app.state.ai_service = ai_service
+    app.state.agent_hub = OptionalAgentHub(ai_service=ai_service)
 
-    # 2. Корректное закрытие обоих пулов БД при остановке сервера
-    await app_engine.dispose()
-    await heavy_engine.dispose()
+    try:
+        yield
+    finally:
+        # 3. Корректное закрытие ИИ-клиентов и обоих пулов БД.
+        await app.state.agent_hub.aclose()
+        await ai_service.aclose()
+        await app_engine.dispose()
+        await heavy_engine.dispose()
 
 
 app = FastAPI(
     title="Conversational Mini-App Studio",
-    description="Самостоятельная платформа без интеграции с ChatGPT/OpenAI.",
+    description=(
+        "Самостоятельная платформа с детерминированным router и опциональным "
+        "ИИ-слоем (чат и соавтор mini-app)."
+    ),
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -202,40 +216,8 @@ async def get_inspect_trace(
     return trace
 
 
-@app.delete("/api/v1/conversations/{conversation_id}", status_code=204)
-async def delete_conversation(
-        conversation_id: str,
-        current_user: CurrentUserDep,
-        s3: S3Dep,
-        db: AsyncSession = Depends(get_db),
-):
-    conv = await verify_conversation_access(conversation_id, current_user, db)
-
-    # 1. Собираем s3_key файлов этого диалога до каскадного удаления
-    keys_res = await db.execute(
-        select(Dataset.s3_key).where(
-            Dataset.conversation_id == conv.id,
-            Dataset.s3_key.is_not(None),
-        )
-    )
-    candidate_keys = {row[0] for row in keys_res.all()}
-
-    await db.delete(conv)
-    await db.commit()
-
-    # 2. Удаляем из S3 только те файлы, на которые больше нет ссылок в других диалогах
-    for key in candidate_keys:
-        ref_count = await db.scalar(
-            select(func.count()).select_from(Dataset).where(Dataset.s3_key == key)
-        )
-        if ref_count == 0:
-            await s3.delete_file(key)
-
-    # ИСПРАВЛЕНО: явный Response(204) вместо неявного None.
-    return Response(status_code=204)
-
-
 app.include_router(auth_router)
+app.include_router(agents_router)
 app.include_router(registry_router)
 app.include_router(planner_router)
 app.include_router(explorer_router)

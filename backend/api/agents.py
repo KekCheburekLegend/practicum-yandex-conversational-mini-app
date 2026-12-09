@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, HttpUrl
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_db
+from core.security import CurrentUserDep
+from models.tables import AppSession
+from registry.actions import build_agent_manifest
+from registry.app import RegistryDep
+from services.agent_hub import (
+    AgentResponseError,
+    AgentSessionContext,
+    OpenAICompatibleAgent,
+    OptionalAgentHub,
+    WebhookAgent,
+)
+from services.ai_client import AIError
+
+router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
+
+
+class RegisterApiAgentRequest(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=64, examples=["api-copilot"])
+    base_url: HttpUrl = Field(default="https://api.openai.com/v1")
+    api_key: str = Field(min_length=1)
+    model: str = Field(default="gpt-4o-mini")
+    supported_apps: list[str] = Field(default=["*"])
+
+
+class RegisterWebhookAgentRequest(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=64, examples=["langgraph-worker"])
+    endpoint_url: HttpUrl
+    api_token: str = Field(default="")
+    supported_apps: list[str] = Field(default=["*"])
+
+
+class CollaborateRequest(BaseModel):
+    app_id: str = Field(examples=["research-board"])
+    session_id: str
+    expected_version: int = Field(ge=1)
+    user_instruction: str = Field(min_length=1, max_length=4000)
+    agent_id: str | None = Field(default=None)
+    auto_apply_safe: bool = Field(
+        default=True,
+        description="Применять безопасные операции сразу, а критические отправлять в confirmation gate",
+    )
+
+
+class CollaborateResponse(BaseModel):
+    status: str
+    agent_id: str
+    reply_text: str
+    state_version: int
+    applied_operations: list[dict[str, Any]] = Field(default_factory=list)
+    pending_confirmations: list[dict[str, Any]] = Field(default_factory=list)
+    rejected_operations: list[dict[str, Any]] = Field(default_factory=list)
+    proposed_operations: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    handoff_to_app: str | None = None
+
+
+def get_agent_hub(request: Request) -> OptionalAgentHub:
+    hub: OptionalAgentHub | None = getattr(request.app.state, "agent_hub", None)
+    if hub is None:
+        raise HTTPException(status_code=503, detail="OptionalAgentHub не инициализирован")
+    return hub
+
+
+def _forward_auth_headers(request: Request) -> dict[str, str]:
+    """Пробрасывает авторизацию во внутренний ASGI-вызов.
+
+    Пользователь может прийти как с Bearer-токеном, так и с HttpOnly cookie,
+    поэтому недостаточно копировать только `authorization`.
+    """
+    headers: dict[str, str] = {}
+    for name in ("authorization", "cookie"):
+        if value := request.headers.get(name):
+            headers[name] = value
+    return headers
+
+
+# Data Explorer применяет безопасные изменения конфигурации через PUT,
+# а критические действия — через POST /actions. Остальные mini-app принимают
+# операцию целиком в POST /actions.
+_EXPLORER_ACTIONS = {"reset_configuration", "export"}
+_EXPLORER_FILTER_OPERATORS = {"eq", "contains", "gte", "lte"}
+
+
+def _explorer_configuration(
+    operation: dict[str, Any],
+    current_configuration: dict[str, Any],
+) -> dict[str, Any]:
+    """Переводит операцию агента в актуальную конфигурацию Data Explorer."""
+    configuration: dict[str, Any] = {
+        "filters": list(current_configuration.get("filters") or []),
+        "group_by": current_configuration.get("group_by"),
+        "what_if": current_configuration.get("what_if"),
+    }
+    action = operation.get("action")
+
+    if action == "set_filter":
+        operator = operation.get("operator")
+        if operator not in _EXPLORER_FILTER_OPERATORS:
+            raise ValueError(
+                f"Оператор фильтра '{operator}' не поддерживается Data Explorer. "
+                f"Доступны: {sorted(_EXPLORER_FILTER_OPERATORS)}"
+            )
+        configuration["filters"].append(
+            {
+                "column": operation.get("column"),
+                "operator": operator,
+                "value": operation.get("value"),
+            }
+        )
+    elif action == "set_group_by":
+        configuration["group_by"] = operation.get("group_column")
+    elif action == "set_what_if":
+        configuration["what_if"] = {
+            "column": operation.get("parameter"),
+            "operation": "multiply",
+            "value": operation.get("multiplier"),
+        }
+    else:
+        raise ValueError(
+            f"Действие '{action}' не поддерживается API Data Explorer. "
+            "Доступны: set_filter, set_group_by, set_what_if, export."
+        )
+    return configuration
+
+
+async def _send_operation(
+    internal_client: httpx.AsyncClient,
+    *,
+    app_id: str,
+    base_api_path: str,
+    session_id: str,
+    expected_version: int,
+    operation: dict[str, Any],
+    current_state: dict[str, Any],
+) -> httpx.Response:
+    action = operation.get("action")
+    if app_id != "data-explorer":
+        return await internal_client.post(
+            f"{base_api_path}/{session_id}/actions",
+            json={"expected_version": expected_version, "operation": operation},
+        )
+
+    if action in _EXPLORER_ACTIONS:
+        return await internal_client.post(
+            f"{base_api_path}/{session_id}/actions",
+            json={"expected_version": expected_version, "action": action},
+        )
+
+    configuration = _explorer_configuration(
+        operation,
+        current_state.get("configuration") or {},
+    )
+    return await internal_client.put(
+        f"{base_api_path}/{session_id}",
+        json={"expected_version": expected_version, "configuration": configuration},
+    )
+
+
+
+@router.get("/status")
+async def get_agents_status(
+        app_id: str | None = None,
+        hub: OptionalAgentHub = Depends(get_agent_hub),
+):
+    """Возвращает статус режима совместной работы и список доступных ИИ-агентов для UI."""
+    return {
+        "enabled": hub.enabled,
+        "agents": hub.list_agents(app_id=app_id),
+    }
+
+
+@router.post("/register/api", status_code=201)
+async def register_api_agent(
+        body: RegisterApiAgentRequest,
+        current_user: CurrentUserDep,
+        hub: OptionalAgentHub = Depends(get_agent_hub),
+):
+    if not hub.enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="Совместная работа с агентами отключена (ENABLE_AGENT_COLLABORATION=false)",
+        )
+
+    agent = OpenAICompatibleAgent(
+        agent_id=body.agent_id,
+        base_url=str(body.base_url),
+        api_key=body.api_key,
+        model=body.model,
+        supported_apps=body.supported_apps,
+    )
+    hub.register(agent)
+    return {"status": "registered", "agent_id": body.agent_id, "type": "api"}
+
+
+@router.post("/register/webhook", status_code=201)
+async def register_webhook_agent(
+        body: RegisterWebhookAgentRequest,
+        current_user: CurrentUserDep,
+        hub: OptionalAgentHub = Depends(get_agent_hub),
+):
+    if not hub.enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="Совместная работа с агентами отключена (ENABLE_AGENT_COLLABORATION=false)",
+        )
+
+    agent = WebhookAgent(
+        agent_id=body.agent_id,
+        endpoint_url=str(body.endpoint_url),
+        supported_apps=body.supported_apps,
+        api_token=body.api_token,
+    )
+    hub.register(agent)
+    return {"status": "registered", "agent_id": body.agent_id, "type": "webhook"}
+
+
+@router.post("/collaborate", response_model=CollaborateResponse)
+async def collaborate_with_agent(
+        body: CollaborateRequest,
+        request: Request,
+        registry: RegistryDep,
+        current_user: CurrentUserDep,
+        hub: OptionalAgentHub = Depends(get_agent_hub),
+        db: AsyncSession = Depends(get_db),
+) -> CollaborateResponse:
+    if not hub.enabled:
+        return CollaborateResponse(
+            status="disabled",
+            agent_id="none",
+            reply_text="Режим ИИ-агента отключён в настройках сервера.",
+            state_version=body.expected_version,
+        )
+
+    manifest_model = registry.get(body.app_id)
+    if manifest_model is None:
+        raise HTTPException(status_code=404, detail=f"Неизвестное приложение: '{body.app_id}'")
+
+    agent = hub.resolve(body.agent_id)
+    if agent.agent_id == "none":
+        return CollaborateResponse(
+            status="no_agent",
+            agent_id="none",
+            reply_text="Ни один ИИ-агент не подключён. Зарегистрируйте агента или работайте вручную.",
+            state_version=body.expected_version,
+        )
+
+    if "*" not in agent.supported_apps and body.app_id not in agent.supported_apps:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Агент '{agent.agent_id}' не поддерживает приложение '{body.app_id}'",
+        )
+
+    manifest = build_agent_manifest(manifest_model)
+    base_api_path = manifest["endpoints"]["base_path"] or f"/api/{body.app_id}/sessions"
+
+    auth_headers = _forward_auth_headers(request)
+
+    transport = httpx.ASGITransport(app=request.app)
+    async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://internal-app",
+            headers=auth_headers,
+    ) as internal_client:
+        state_resp = await internal_client.get(f"{base_api_path}/{body.session_id}")
+        if state_resp.status_code != 200:
+            try:
+                detail = state_resp.json().get("detail", state_resp.text)
+            except ValueError:
+                detail = state_resp.text
+            raise HTTPException(status_code=state_resp.status_code, detail=detail)
+
+        # Все три mini-app возвращают view {"state": envelope, ...}.
+        # Оставляем совместимость и с прямым envelope на случай будущих изменений.
+        state_view = state_resp.json()
+        envelope = state_view.get("state", state_view)
+        current_version = envelope["state_version"]
+        if current_version != body.expected_version:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Конфликт версий: ожидалась {body.expected_version}, актуальная {current_version}",
+            )
+
+        conversation_id = envelope.get("conversation_id")
+        if not conversation_id:
+            conv_res = await db.execute(
+                select(AppSession.conversation_id).where(AppSession.id == body.session_id)
+            )
+            conversation_id = conv_res.scalar_one_or_none()
+
+        ctx = AgentSessionContext(
+            session_id=body.session_id,
+            conversation_id=conversation_id,
+            app_id=body.app_id,
+            state_version=current_version,
+            user_instruction=body.user_instruction,
+            current_state=envelope["payload"],
+            manifest=manifest,
+        )
+
+        try:
+            agent_result = await agent.collaborate(ctx)
+        except (AIError, AgentResponseError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=502, detail=f"Ошибка внешнего ИИ-агента: {exc}") from exc
+
+        applied: list[dict[str, Any]] = []
+        pending: list[dict[str, Any]] = []
+        rejected: list[dict[str, Any]] = []
+        proposed = [
+            {"operation": proposal.operation, "rationale": proposal.rationale}
+            for proposal in agent_result.proposals
+        ]
+
+        if body.auto_apply_safe:
+            current_payload = envelope["payload"]
+            for proposal in agent_result.proposals:
+                try:
+                    act_resp = await _send_operation(
+                        internal_client,
+                        app_id=body.app_id,
+                        base_api_path=base_api_path,
+                        session_id=body.session_id,
+                        expected_version=current_version,
+                        operation=proposal.operation,
+                        current_state=current_payload,
+                    )
+                except ValueError as exc:
+                    rejected.append(
+                        {
+                            "operation": proposal.operation,
+                            "error": str(exc),
+                        }
+                    )
+                    continue
+
+                try:
+                    act_data = act_resp.json()
+                except ValueError:
+                    act_data = {}
+
+                # board/planner/explorer: 200 = применили, 202 = нужна подтверждающая заявка.
+                if act_resp.status_code == 202:
+                    confirmation = act_data.get("confirmation") or {}
+                    confirmation_id = confirmation.get("id") or act_data.get("confirmation_id")
+                    pending.append(
+                        {
+                            "confirmation_id": confirmation_id,
+                            "operation": proposal.operation,
+                            "rationale": proposal.rationale,
+                        }
+                    )
+                elif act_resp.status_code == 200:
+                    state = act_data.get("state") or act_data
+                    new_version = state.get("state_version", current_version)
+                    current_version = new_version
+                    # Переносим актуальный payload в следующую операцию, иначе
+                    # Data Explorer строит каждый фильтр от исходной конфигурации
+                    # и предыдущие изменения теряются.
+                    if isinstance(state.get("payload"), dict):
+                        current_payload = state["payload"]
+                    applied.append(
+                        {
+                            "operation": proposal.operation,
+                            "rationale": proposal.rationale,
+                        }
+                    )
+                else:
+                    rejected.append(
+                        {
+                            "operation": proposal.operation,
+                            "error": act_data.get("detail", act_resp.text),
+                        }
+                    )
+
+        return CollaborateResponse(
+            status="completed",
+            agent_id=agent_result.agent_id,
+            reply_text=agent_result.reply_text,
+            state_version=current_version,
+            applied_operations=applied,
+            pending_confirmations=pending,
+            rejected_operations=rejected,
+            proposed_operations=proposed,
+            warnings=agent_result.warnings,
+            handoff_to_app=agent_result.handoff_to_app,
+        )
