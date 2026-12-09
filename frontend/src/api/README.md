@@ -5,7 +5,7 @@ React or on the renderer; UI code can import it from `src/api`.
 
 ## Configuration
 
-The base URL defaults to `http://127.0.0.1:8000` and can be overridden at
+The base URL defaults to the current origin (Vite proxies /api to the backend) and can be overridden at
 Vite start/build time, for example with `frontend/.env.local`:
 
 ```dotenv
