@@ -1,4 +1,5 @@
 import type {
+  AppId,
   AppInfo,
   AppListResponse,
   AuditResponse,
@@ -157,6 +158,11 @@ export function me(): Promise<User> {
 
 export async function login(username: string, password: string): Promise<User> {
   return (await request<AuthResponse>('/api/v1/auth/login', { method: 'POST', body: { username, password } })).user;
+}
+
+/** Clears the auth cookie; the caller drops its local session afterwards. */
+export async function logout(): Promise<void> {
+  await request<unknown>('/api/v1/auth/logout', { method: 'POST' });
 }
 
 export async function register(username: string, display_name: string, password: string): Promise<User> {
@@ -482,4 +488,117 @@ export async function listApps(): Promise<AppInfo[]> {
   if (Array.isArray(response)) return response.map(normalizeAppInfo);
   if (response && Array.isArray(response.apps)) return response.apps.map(normalizeAppInfo);
   throw new Error('Unexpected registry response: expected AppInfo[] or { apps: AppInfo[] }');
+}
+
+/* -------------------------------------------------------------------------- */
+/* Conversation lifecycle                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** Deletes a conversation and its sessions. Backend answers `204 No Content`. */
+export async function deleteConversation(id: string): Promise<void> {
+  await request<void>(`/api/v1/conversations/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Session history (audit + rollback)                                        */
+/* -------------------------------------------------------------------------- */
+
+const SESSION_PATHS: Record<AppId, string> = {
+  'data-explorer': '/api/data-explorer/sessions',
+  'project-planner': '/api/project-planner/sessions',
+  'research-board': '/api/research-board/sessions',
+};
+
+function sessionPath(appId: AppId, sessionId: string): string {
+  return `${SESSION_PATHS[appId]}/${encodeURIComponent(sessionId)}`;
+}
+
+/**
+ * Fetches the audit trail for a session. All three apps share the
+ * `{ events: [...] }` envelope; Data Explorer previously lacked a client
+ * binding, so it is added here uniformly.
+ */
+export function getSessionAudit(appId: AppId, sessionId: string): Promise<AuditResponse> {
+  return request<AuditResponse>(`${sessionPath(appId, sessionId)}/audit`);
+}
+
+/**
+ * Rolls a session back to an earlier version. The caller passes the version it
+ * currently holds so the backend can reject stale writes with `409`.
+ */
+export function rollbackSession(
+  appId: AppId,
+  sessionId: string,
+  targetVersion: number,
+  expectedVersion: number,
+): Promise<unknown> {
+  return request<unknown>(`${sessionPath(appId, sessionId)}/rollback/${targetVersion}`, {
+    method: 'POST',
+    body: { expected_version: expectedVersion },
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* AI agents                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface AgentsStatus {
+  enabled: boolean;
+  agents: Array<{ agent_id?: string; [key: string]: unknown }>;
+  [key: string]: unknown;
+}
+
+/** Reports whether AI collaboration is enabled and which agents registered. */
+export function getAgentsStatus(appId?: AppId): Promise<AgentsStatus> {
+  return request<AgentsStatus>(`/api/v1/agents/status${appId ? `?app_id=${encodeURIComponent(appId)}` : ''}`);
+}
+
+export interface CollaborateRequest {
+  app_id: AppId;
+  session_id: string;
+  expected_version: number;
+  user_instruction: string;
+  agent_id?: string | null;
+  /**
+   * `false` only proposes operations. The UI sends `true`, because the backend
+   * already routes critical operations through its confirmation gate instead
+   * of applying them directly.
+   */
+  auto_apply_safe?: boolean;
+}
+
+export interface CollaborateOperation {
+  operation: unknown;
+  rationale?: string;
+}
+
+export interface CollaborateResponse {
+  status: string;
+  agent_id: string;
+  reply_text: string;
+  state_version: number;
+  applied_operations: CollaborateOperation[];
+  pending_confirmations: Array<{
+    confirmation_id?: string | null;
+    operation: unknown;
+    rationale?: string;
+  }>;
+  rejected_operations: Array<{ operation: unknown; error?: string }>;
+  proposed_operations: CollaborateOperation[];
+  warnings: string[];
+  handoff_to_app: string | null;
+}
+
+/**
+ * Runs one cooperation step with the configured AI agent for a live session.
+ * The backend reloads the session, rejects a stale `expected_version` with 409
+ * and applies only operations that the app's own action endpoint accepts.
+ */
+export function collaborateWithAgent(input: CollaborateRequest): Promise<CollaborateResponse> {
+  return request<CollaborateResponse>('/api/v1/agents/collaborate', {
+    method: 'POST',
+    body: { ...input },
+  });
 }

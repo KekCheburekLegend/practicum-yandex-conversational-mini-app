@@ -1,66 +1,66 @@
 .explorer {
   display: grid;
-  gap: 14px;
-  margin-top: 24px;
+  gap: 8px;
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
 }
 
 .toolbar button {
-  font-size: 12px;
+  font-size: 10px;
 }
 
 .toolbar .primary {
   color: #fff;
-  background: var(--accent);
+  background: var(--accent, #5e6ad2);
   border-color: transparent;
 }
 
 .saved,
 .unsaved {
   margin-left: auto;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  padding: 1px 6px;
+  border: 1px solid var(--border, #24282a);
+  border-radius: 3px;
+  font-size: 8.5px;
   white-space: nowrap;
 }
 
 .saved {
-  color: #34d399;
-  border-color: color-mix(in srgb, #34d399 45%, var(--border));
-  background: color-mix(in srgb, #34d399 10%, transparent);
+  color: var(--success, #38b58a);
+  border-color: color-mix(in srgb, var(--success, #38b58a) 40%, var(--border, #24282a));
+  background: color-mix(in srgb, var(--success, #38b58a) 9%, transparent);
 }
 
 .unsaved {
-  color: #fbbf24;
-  border-color: color-mix(in srgb, #fbbf24 45%, var(--border));
-  background: color-mix(in srgb, #fbbf24 10%, transparent);
+  color: var(--warning, #e2a03f);
+  border-color: color-mix(in srgb, var(--warning, #e2a03f) 40%, var(--border, #24282a));
+  background: color-mix(in srgb, var(--warning, #e2a03f) 9%, transparent);
 }
 
 .conflict {
   display: grid;
   justify-items: start;
-  gap: 9px;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, #ef4444 55%, var(--border));
-  border-radius: 10px;
-  background: color-mix(in srgb, #ef4444 9%, transparent);
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger, #f05252) 50%, var(--border, #24282a));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--danger, #f05252) 8%, transparent);
 }
 
 .conflict p {
   margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
+  color: var(--muted, #8b9298);
+  font-size: 10px;
+  line-height: 1.55;
 }
 
 .conflict button {
-  font-size: 12px;
+  font-size: 10px;
 }
 
 @media (max-width: 700px) {
@@ -72,4 +72,42 @@
   .unsaved {
     margin-left: 0;
   }
+}
+
+/* Button + inline panel instead of `<details>`: the same row pattern as the
+   planner and the board, so one habit works across all three apps. */
+.formsBlock { display: grid; gap: 6px; justify-items: start; }
+.formsToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  color: var(--muted, #8b9298);
+  background: color-mix(in srgb, var(--surface, #121414) 55%, transparent);
+  border: 1px solid var(--border, #24282a);
+  border-radius: 4px;
+  font-size: 9.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.formsToggle:hover { color: var(--text, #e6e8ea); border-color: var(--border-strong, #353a3d); }
+.formsToggle[aria-expanded='true'] {
+  color: var(--text, #e6e8ea);
+  border-color: var(--border-strong, #353a3d);
+  background: var(--surface-2, #17191a);
+}
+.formsChevron {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+.formsChevron[data-open='true'] { transform: rotate(90deg); }
+
+.formsBlock .formsPanel { width: 100%; }
+.formsPanel {
+  padding: 7px 9px;
+  background: color-mix(in srgb, var(--surface, #121414) 45%, transparent);
+  border: 1px solid var(--border, #24282a);
+  border-radius: 5px;
 }

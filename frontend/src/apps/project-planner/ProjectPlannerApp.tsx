@@ -30,6 +30,8 @@ import {
   type MiniAppProps,
   type MiniAppSession,
 } from '../types';
+import { PlannerCanvas } from './PlannerCanvas';
+import { nextLinkId } from './canvasEdit';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import {
   PROJECT_PLANNER_FIXTURES,
@@ -135,9 +137,32 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   const [plan, setPlan] = useState<PlannerPlan>(() => planFromPayload(props.session?.payload));
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() =>
     planFromPayload(props.session?.payload).tasks[0]?.id ?? null);
-  const [viewMode, setViewMode] = useState<PlannerViewMode>('graph');
+  const [viewMode, setViewMode] = useState<PlannerViewMode>(
+    () => (props.displayMode === 'alternate' ? 'graph' : 'timeline'),
+  );
   const [planFilter, setPlanFilter] = useState<PlannerFilter>('Все');
   const [busy, setBusy] = useState(false);
+  const [formsOpen, setFormsOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(true);
+  const [exportOpen, setExportOpen] = useState(true);
+  const [auditOpen, setAuditOpen] = useState(false);
+  // Opening the canvas is not a server action, so it must not touch the shell's
+  // session cache: the host loads the session itself. Re-sending a mirrored
+  // version during mount would re-arm that loader (StrictMode runs the mount
+  // effect twice and the second load saw a "missing" session again).
+  const shellArmed = useRef(false);
+  const shellArmedKey = useRef<string | null>(
+    props.session ? sessionKey(props.session) : null,
+  );
+  function armShell(nextSession: MiniAppSession) {
+    if (shellArmed.current) {
+      props.onSessionChange(nextSession);
+      return;
+    }
+    shellArmed.current = true;
+    if (sessionKey(nextSession) === shellArmedKey.current) return;
+    props.onSessionChange(nextSession);
+  }
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryOperation, setRetryOperation] = useState<FullPlannerOperation | null>(null);
@@ -148,6 +173,8 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   const [changes, setChanges] = useState<string[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const busyRef = useRef(false);
+  /** `add_dependency` + `remove_dependency` must finish before the next pair. */
+  const linkBatch = useRef(false);
   const syncedSessionKey = useRef<string | null>(
     props.session ? sessionKey(props.session) : null,
   );
@@ -163,6 +190,21 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   }), [plan, assessment, session?.state_version, viewMode, planFilter, selectedTaskId]);
 
   const closeConfirmation = useCallback(() => setConfirmationOpen(false), []);
+
+  // The AI companion can hand a pending operation back to the app: open the
+  // dialog the planner already shows for confirmation-gated changes.
+  useEffect(() => {
+    if (!props.onReviewRequest) return;
+    props.onReviewRequest(pendingConfirmation ? () => setConfirmationOpen(true) : null);
+  }, [props.onReviewRequest, pendingConfirmation]);
+
+  useEffect(() => {
+    setViewMode(props.displayMode === 'alternate' ? 'graph' : 'timeline');
+  }, [props.displayMode]);
+
+  useEffect(() => () => {
+    props.onStatus?.('project-planner', null);
+  }, [props.onStatus]);
 
   useEffect(() => {
     const incoming = props.session;
@@ -208,7 +250,7 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   function commitSession(nextSession: MiniAppSession, resetPlan: boolean) {
     syncedSessionKey.current = sessionKey(nextSession);
     setSession(nextSession);
-    props.onSessionChange(nextSession);
+    armShell(nextSession);
     if (resetPlan) adoptPlan(planFromPayload(nextSession.payload));
   }
 
@@ -247,9 +289,10 @@ export function ProjectPlannerApp(props: MiniAppProps) {
       );
       syncedSessionKey.current = sessionKey(nextSession);
       setSession(nextSession);
+      shellArmed.current = true;
       props.onSessionChange(nextSession);
       adoptPlan(planFromPayload(nextSession.payload), null);
-      setViewMode('graph');
+      setViewMode(props.displayMode === 'alternate' ? 'graph' : 'timeline');
       setPlanFilter('Все');
       setActionNotice(`Сессия запущена, версия ${nextSession.state_version}.`);
     } catch (error) {
@@ -453,6 +496,8 @@ export function ProjectPlannerApp(props: MiniAppProps) {
       setSelectedTaskId(value && value !== '—' ? value : null);
       return;
     }
+    // Selects inside forms only feed the form payload; they do not mutate.
+    if (action.action.startsWith('select_')) return;
     if (busyRef.current) return;
     if (pendingConfirmation) {
       setActionError('Сначала подтвердите или отклоните ожидающую операцию.');
@@ -498,6 +543,44 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     void handleAction(action);
   }
 
+  const lastCommandId = useRef<number | null>(props.command?.id ?? null);
+  useEffect(() => {
+    const command = props.command;
+    if (!command || command.id === lastCommandId.current) return;
+    lastCommandId.current = command.id;
+    if (command.kind === 'export') {
+      void handleAction({ app_id: 'project-planner', action: 'export', payload: {} });
+    } else {
+      setActionNotice('План сохраняется на сервере после каждой подтверждённой операции.');
+    }
+  }, [props.command]); // handleAction is intentionally read from the current render.
+
+  useEffect(() => {
+    const conflicts = assessment.conflicts.length;
+    const critical = assessment.conflicts.filter(
+      (conflict) => conflict.severity === 'critical',
+    ).length;
+    props.onStatus?.('project-planner', {
+      conflicts,
+      metrics: [
+        {
+          label: 'Конфликты',
+          value: String(conflicts),
+          tone: critical > 0 ? 'danger' : conflicts > 0 ? 'warning' : 'success',
+        },
+        {
+          label: 'Крит. путь',
+          value: `${assessment.critical_path.length} задач`,
+          tone: 'accent',
+        },
+        {
+          label: 'Длительность',
+          value: `${assessment.total_duration_days} дн.`,
+        },
+      ],
+    });
+  }, [assessment, props.onStatus]);
+
   if (!session) {
     return (
       <MiniAppScaffold
@@ -534,14 +617,13 @@ export function ProjectPlannerApp(props: MiniAppProps) {
       aria-label="Project Planner: сессия"
       aria-busy={busy}
     >
-      <div className={appStyles.sessionBar}>
-        <span>Сессия</span>
-        <code>{session.session_id}</code>
-        <span className={appStyles.version}>версия {session.state_version}</span>
-      </div>
-
-      <div className={styles.statusLine} role="status" aria-live="polite">
-        {busy ? 'Выполняю запрос…' : actionNotice ?? 'Локальный план синхронизирован с сервером.'}
+      <div className={styles.statusRow}>
+        <div className={styles.statusLine} role="status" aria-live="polite">
+          {busy ? 'Выполняю запрос…' : actionNotice ?? 'План синхронизирован с сервером.'}
+        </div>
+        <span className={appStyles.version} title={`Сессия ${session.session_id}`}>
+          v{session.state_version}
+        </span>
       </div>
 
       {actionError && (
@@ -560,31 +642,135 @@ export function ProjectPlannerApp(props: MiniAppProps) {
         </div>
       )}
 
-      {pendingConfirmation && !confirmationOpen && (
-        <div className={styles.pendingBanner} role="status">
-          <span>
-            Ожидает решения: {describePlannerOperation(pendingConfirmation.operation)}.
-          </span>
+      <PlannerCanvas
+        plan={plan}
+        assessment={assessment}
+        mode={viewMode}
+        selectedTaskId={selectedTaskId}
+        disabled={busy}
+        onSelectTask={(taskId) => {
+          void handleAction({ app_id: 'project-planner', action: 'planner_select_task', payload: { value: taskId } });
+        }}
+        onEditTask={(taskId, patch) => {
+          // Canvas gestures reuse the normal operation pipeline so versioning,
+          // conflict handling and the audit trail stay identical to the forms.
+          const task = plan.tasks.find((item) => item.id === taskId);
+          if (!task) return;
+          void runOperation({ action: 'update_task', task: { ...task, ...patch } });
+        }}
+        onBatchEdit={(current, links) => {
+          // Placing a bar changes the links that pin it. The server has no
+          // `update_dependency`, so each old link is replaced by a patched one:
+          // `add_dependency` first (a link never disappears), then
+          // `remove_dependency` of the old id. The queue serializes all calls
+          // because `runOperation` ignores a request while another is in flight.
+          if (linkBatch.current) return;
+          const jobs: FullPlannerOperation[] = [];
+          for (const link of links) {
+            const previous = current.dependencies.find((dep) => dep.id === link.id);
+            if (!previous) {
+              jobs.push({ action: 'add_dependency', dependency: link });
+              continue;
+            }
+            if (
+              previous.lag_days === link.lag_days
+              && previous.relation === link.relation
+              && previous.from_task_id === link.from_task_id
+              && previous.to_task_id === link.to_task_id
+            ) continue;
+            jobs.push({
+              action: 'add_dependency',
+              dependency: { ...link, id: nextLinkId(current, link) },
+            });
+            jobs.push({ action: 'remove_dependency', dependency_id: previous.id });
+          }
+          if (jobs.length === 0) return;
+          linkBatch.current = true;
+          void (async () => {
+            try {
+              for (const job of jobs) await runOperation(job);
+            } finally {
+              linkBatch.current = false;
+            }
+          })();
+        }}
+        onNotice={setActionNotice}
+        onOpenTask={(taskId) => {
+          void handleAction({ app_id: 'project-planner', action: 'planner_select_task', payload: { value: taskId } });
+          setFormsOpen(true);
+        }}
+      />
+      <div className={styles.toolRow}>
+        <button
+          type="button"
+          className={styles.formsToggle}
+          onClick={() => setFormsOpen((value) => !value)}
+        >
+          <span className={styles.formsChevron} data-open={formsOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+          Задачи, зависимости и дедлайн
+        </button>
+        <button
+          type="button"
+          className={styles.formsToggle}
+          aria-expanded={handoffSummary !== null}
+          aria-controls="planner-handoff"
+          disabled={!handoffSummary}
+          title={handoffSummary ? 'Итог последней передачи в чат' : 'Пока нечего возвращать в чат'}
+          onClick={() => setHandoffOpen((value) => !value)}
+        >
+          <span className={styles.formsChevron} data-open={handoffOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+          Итог в чат
+        </button>
+        <button
+          type="button"
+          className={styles.formsToggle}
+          aria-expanded={exportOpen}
+          aria-controls="planner-export"
+          disabled={exportResult === null}
+          title={exportResult === null ? 'Сначала экспортируйте план (Export в шапке)' : 'Показать последний экспорт'}
+          onClick={() => setExportOpen((value) => !value)}
+        >
+          <span className={styles.formsChevron} data-open={exportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+          Экспорт
+        </button>
+        {auditEvents.length > 0 && (
           <button
             type="button"
-            className={styles.secondaryButton}
-            onClick={() => setConfirmationOpen(true)}
+            className={styles.formsToggle}
+            aria-expanded={auditOpen}
+            aria-controls="planner-audit"
+            onClick={() => setAuditOpen((value) => !value)}
           >
-            Открыть подтверждение
+            <span className={styles.formsChevron} data-open={auditOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+            Аудит · {auditEvents.length}
           </button>
+        )}
+        {pendingConfirmation && (
+          <button
+            type="button"
+            className={`${styles.formsToggle} ${styles.formsToggleAlert}`}
+            onClick={() => setConfirmationOpen(true)}
+            title={describePlannerOperation(pendingConfirmation.operation)}
+          >
+            ! Подтвердить изменение
+          </button>
+        )}
+      </div>
+
+      {formsOpen && (
+        <div id="planner-forms" className={styles.formsPanel}>
+          <SchemaRenderer
+            schema={schema}
+            onAction={handleSchemaAction}
+            onInspect={handleSchemaInspection}
+          />
         </div>
       )}
 
-      <SchemaRenderer
-        schema={schema}
-        onAction={handleSchemaAction}
-        onInspect={handleSchemaInspection}
-      />
+      {handoffOpen && handoffSummary && <HandoffSummary summary={handoffSummary} />}
 
-      {handoffSummary && <HandoffSummary summary={handoffSummary} />}
-
-      {exportResult !== null && (
-        <section className={styles.resultCard} aria-labelledby="planner-export-title">
+      {exportOpen && exportResult !== null && (
+        <section id="planner-export" className={styles.resultCard} aria-labelledby="planner-export-title">
           <div className={styles.sectionHeading}>
             <span className={styles.eyebrow}>Export</span>
             <h3 id="planner-export-title">Экспорт плана</h3>
@@ -593,11 +779,14 @@ export function ProjectPlannerApp(props: MiniAppProps) {
         </section>
       )}
 
-      {auditEvents.length > 0 && (
-        <details className={styles.audit}>
-          <summary>Аудит подтверждений</summary>
+      {auditOpen && auditEvents.length > 0 && (
+        <section id="planner-audit" className={styles.resultCard} aria-label="Аудит подтверждений">
+          <div className={styles.sectionHeading}>
+            <span className={styles.eyebrow}>Audit</span>
+            <h3>Аудит подтверждений</h3>
+          </div>
           <pre className={styles.json}>{formatJson(auditEvents)}</pre>
-        </details>
+        </section>
       )}
 
       {confirmationOpen && pendingConfirmation && (

@@ -20,6 +20,7 @@ import type {
   ResearchBoardSession,
 } from '../../api/types';
 import {
+  assessBoard,
   buildHandoffPreview,
   boardSummary,
   type Board,
@@ -36,6 +37,7 @@ import {
   type MiniAppProps,
 } from '../types';
 import { boardFromPayload, isBoardFilter } from './board';
+import { BoardCanvas } from './BoardCanvas';
 import {
   isCriticalOperation,
   operationFromAction,
@@ -165,6 +167,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
   );
   const [filter, setFilter] = useState<BoardFilter>('Все');
   const [showContradictions, setShowContradictions] = useState(false);
+  const [formsOpen, setFormsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,6 +179,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
   const [handoffWarning, setHandoffWarning] = useState<HandoffPreview | null>(null);
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const [handingOff, setHandingOff] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const { session, onSessionChange, onHandoff, onInspect } = props;
 
@@ -198,6 +202,11 @@ export function ResearchBoardApp(props: MiniAppProps) {
 
   const summary = useMemo(
     () => (currentBoard ? boardSummary(currentBoard) : null),
+    [currentBoard],
+  );
+
+  const assessment = useMemo(
+    () => (currentBoard ? assessBoard(currentBoard) : null),
     [currentBoard],
   );
 
@@ -408,6 +417,50 @@ export function ResearchBoardApp(props: MiniAppProps) {
     void submitOperation(operation);
   }
 
+  const lastCommandId = useRef<number | null>(props.command?.id ?? null);
+
+  useEffect(() => {
+    const command = props.command;
+    if (!command || command.id === lastCommandId.current) return;
+    lastCommandId.current = command.id;
+    if (command.kind === 'export') {
+      handleAction({ app_id: 'research-board', action: 'export', payload: {} });
+    } else {
+      setSaveNotice('Доска сохраняется на сервере после каждой операции.');
+    }
+  }, [props.command]); // handleAction reads the current board/session render.
+
+  useEffect(() => {
+    if (!summary) return;
+    props.onStatus?.('research-board', {
+      conflicts: summary.contradictions,
+      synthesis: summary.claims > 0
+        ? Math.round((summary.confirmed / summary.claims) * 100)
+        : 0,
+      metrics: [
+        {
+          label: 'Verified Claims',
+          value: String(summary.confirmed),
+          tone: 'success',
+        },
+        {
+          label: 'Contradictions',
+          value: String(summary.contradictions),
+          tone: summary.contradictions > 0 ? 'danger' : 'default',
+        },
+        {
+          label: 'Unsourced',
+          value: String(summary.unsourced),
+          tone: summary.unsourced > 0 ? 'warning' : 'default',
+        },
+      ],
+    });
+  }, [summary, props.onStatus]);
+
+  useEffect(() => () => {
+    props.onStatus?.('research-board', null);
+  }, [props.onStatus]);
+
   if (!session) {
     return (
       <MiniAppScaffold
@@ -444,11 +497,19 @@ export function ResearchBoardApp(props: MiniAppProps) {
           <button
             type="button"
             className={styles.contradictionChip}
-            aria-expanded={showContradictions}
+            aria-expanded={formsOpen && showContradictions}
             aria-label={`Неразрешённые противоречия: ${summary.contradictions}. ${
               showContradictions ? 'Скрыть список' : 'Показать список'
             }`}
-            onClick={() => setShowContradictions((value) => !value)}
+            onClick={() => {
+              if (showContradictions) {
+                setShowContradictions(false);
+              } else {
+                // The list lives in the forms panel, so opening it must open the panel.
+                setShowContradictions(true);
+                setFormsOpen(true);
+              }
+            }}
           >
             Противоречия: {summary.contradictions}
           </button>
@@ -456,6 +517,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
         {busy && <span className={styles.status} role="status">Сохраняю изменения…</span>}
         {refreshing && <span className={styles.status} role="status">Обновляю доску…</span>}
         {handingOff && <span className={styles.status} role="status">Возвращаю итог…</span>}
+        {saveNotice && <span className={styles.status} role="status">{saveNotice}</span>}
       </div>
 
       {error && (
@@ -483,13 +545,37 @@ export function ResearchBoardApp(props: MiniAppProps) {
         <p className={styles.error} role="alert">{handoffError}</p>
       )}
 
+      {currentBoard && assessment && (
+        <BoardCanvas
+          board={currentBoard}
+          assessment={assessment}
+          filter={filter}
+          mode={props.displayMode === 'alternate' ? 'graph' : 'kanban'}
+          onFilter={(next) => setFilter(next)}
+        />
+      )}
+
       {schema ? (
-        <div className={styles.board}>
-          <SchemaRenderer
-            schema={schema}
-            onAction={handleAction}
-            onInspect={handleSchemaInspection}
-          />
+        <div className={styles.formsBlock}>
+          <button
+            type="button"
+            className={styles.formsToggle}
+            aria-expanded={formsOpen}
+            aria-controls="board-forms"
+            onClick={() => setFormsOpen((value) => !value)}
+          >
+            <span className={styles.formsChevron} data-open={formsOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+            Утверждения, источники и связи
+          </button>
+          {formsOpen && (
+            <div id="board-forms" className={styles.board}>
+              <SchemaRenderer
+                schema={schema}
+                onAction={handleAction}
+                onInspect={handleSchemaInspection}
+              />
+            </div>
+          )}
         </div>
       ) : (
         <p className={styles.status} role="status">Готовлю доску…</p>

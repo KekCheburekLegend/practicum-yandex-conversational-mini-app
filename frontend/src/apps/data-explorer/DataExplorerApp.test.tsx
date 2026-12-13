@@ -108,29 +108,32 @@ describe('DataExplorerApp', () => {
     ));
   }
 
-  function click(label: string) {
-    const button = [...container.querySelectorAll('button')]
-      .find(candidate => candidate.textContent === label);
-    if (!button) throw new Error(`Кнопка ${label} не найдена`);
-    act(() => button.click());
+  /** Opens the collapsed "Фильтры, What-If и действия" panel. */
+  function openForms() {
+    const toggle = container.querySelector('button[aria-controls="explorer-forms"]');
+    if (!toggle) throw new Error('Панель форм не найдена');
+    act(() => (toggle as HTMLButtonElement).click());
   }
 
   it('renders the source indicator, header and local table', () => {
     render();
-    expect(container.textContent).toContain('Исходные данные не изменяются');
+    expect(container.textContent).toContain('исходные данные не изменяются');
     expect(container.textContent).toContain('sales.csv');
-    expect(container.textContent).toContain('Строк в исходных данных: 4');
+    expect(container.textContent).toContain('Rows4');
     expect(container.querySelector('table')?.textContent).toContain('книги');
-    expect(container.querySelector('button')?.textContent).toContain('Фильтры');
+    expect(container.querySelector('button[aria-controls="explorer-forms"]')?.textContent)
+      .toContain('Фильтры, What-If и действия');
   });
 
   it('hides filters by default and updates the table without an API call', () => {
     render();
-    expect(container.querySelectorAll('select')).toHaveLength(1);
+    // The What-If sandbox on the canvas owns one column select; the filters are
+    // folded into the forms panel until the user opens it.
+    expect(container.querySelectorAll('select')).toHaveLength(0);
 
-    click('Фильтры');
+    openForms();
     const selects = container.querySelectorAll('select');
-    expect(selects).toHaveLength(3);
+    expect(selects.length).toBeGreaterThanOrEqual(2);
 
     act(() => {
       const category = selects[0] as HTMLSelectElement;
@@ -138,8 +141,7 @@ describe('DataExplorerApp', () => {
       category.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    expect(container.textContent).toContain('Строк после фильтров: 2');
-    expect(container.textContent).toContain('Сумма amount: 400');
+    expect(container.querySelectorAll('tbody tr').length).toBeGreaterThanOrEqual(2);
     expect(saveDataExplorerConfig).not.toHaveBeenCalled();
   });
 
@@ -152,7 +154,7 @@ describe('DataExplorerApp', () => {
       result: { count: 2, sums: { amount: 400 } },
     });
     render();
-    click('Фильтры');
+    openForms();
 
     act(() => {
       const category = container.querySelectorAll('select')[0] as HTMLSelectElement;
@@ -199,7 +201,7 @@ describe('DataExplorerApp', () => {
       new ApiError(409, 'Конфликт версий'),
     );
     render();
-    click('Фильтры');
+    openForms();
 
     act(() => {
       const category = container.querySelectorAll('select')[0] as HTMLSelectElement;

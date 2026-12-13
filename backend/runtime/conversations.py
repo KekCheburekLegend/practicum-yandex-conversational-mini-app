@@ -120,7 +120,7 @@ async def get_history(
         "sessions": sessions,
     }
 
-@router.delete("/api/v1/conversations/{conversation_id}", status_code=204)
+@router.delete("/{conversation_id}", status_code=204)
 async def delete_conversation(
         conversation_id: str,
         current_user: CurrentUserDep,

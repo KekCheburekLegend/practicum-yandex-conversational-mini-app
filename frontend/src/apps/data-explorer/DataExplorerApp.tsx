@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   createDataExplorerSessionFromFile,
@@ -20,6 +20,7 @@ import {
   type MiniAppSession,
 } from '../types';
 import styles from './data-explorer.module.css';
+import { ExplorerCanvas } from './ExplorerCanvas';
 import {
   applyConfigAction,
   buildDataExplorerSchema,
@@ -271,10 +272,16 @@ function DataExplorerSessionView(props: SessionProps) {
     setActionError(null);
     setNotice(null);
 
+    if (action.action === 'canvas_clear_what_if') {
+      setConfig(previous => ({ ...previous, what_if: null }));
+      return;
+    }
+
     const result = applyConfigAction(config, action, {
       categoryColumn: view.profile.categoryColumn,
       stringColumns: view.profile.stringColumns,
       numericColumns: view.profile.numericColumns,
+      baseRows: dataset.rows,
     });
     if (!result.handled) return;
     if (result.error) {
@@ -282,7 +289,70 @@ function DataExplorerSessionView(props: SessionProps) {
       return;
     }
     setConfig(result.config);
+    if (result.notice) setNotice(result.notice);
   }
+
+  function exportSnapshot() {
+    const snapshot = {
+      app_id: 'data-explorer',
+      session_id: session.session_id,
+      state_version: savedVersion,
+      filename,
+      configuration: toApiConfiguration(config),
+      aggregates: view.aggregates,
+      rows: view.table.rows,
+    };
+    try {
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${filename || 'data'}.snapshot.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice('Снимок данных экспортирован.');
+    } catch {
+      setNotice('Не удалось создать файл экспорта.');
+    }
+  }
+
+  const lastCommandId = useRef<number | null>(props.command?.id ?? null);
+  useEffect(() => {
+    const command = props.command;
+    if (!command || command.id === lastCommandId.current) return;
+    lastCommandId.current = command.id;
+    if (command.kind === 'save') {
+      void handleSave();
+    } else {
+      exportSnapshot();
+    }
+  }, [props.command]); // handlers read the current session/config render.
+
+  useEffect(() => {
+    const sum = Object.entries(view.aggregates.sums)[0] ?? null;
+    props.onStatus?.('data-explorer', {
+      metrics: [
+        { label: 'Rows', value: String(view.aggregates.count), tone: 'accent' },
+        ...(sum ? [{ label: `Σ ${sum[0]}`, value: String(sum[1]) }] : []),
+        { label: 'Groups', value: String(view.aggregates.groups.length) },
+        ...(config.what_if
+          ? [{
+            label: 'What-if',
+            value: `${config.what_if.column} × ${config.what_if.value}`,
+            tone: 'warning' as const,
+          }]
+          : []),
+      ],
+    });
+  }, [view.aggregates, config.what_if, props.onStatus]);
+
+  useEffect(() => () => {
+    props.onStatus?.('data-explorer', null);
+  }, [props.onStatus]);
 
   return (
     <section className={styles.explorer} aria-label="Data Explorer: сессия">
@@ -296,13 +366,6 @@ function DataExplorerSessionView(props: SessionProps) {
       </div>
 
       <div className={styles.toolbar}>
-        <button
-          type="button"
-          aria-expanded={showFilters}
-          onClick={() => setShowFilters(open => !open)}
-        >
-          {showFilters ? 'Скрыть фильтры' : 'Фильтры'}
-        </button>
         <button
           type="button"
           onClick={() => void handleSave()}
@@ -344,11 +407,37 @@ function DataExplorerSessionView(props: SessionProps) {
         </p>
       )}
 
-      <SchemaRenderer
-        schema={view.schema}
-        onAction={handleAction}
-        onInspect={handleSchemaInspection}
-      />
+      {dataset.columns.length > 0 && (
+        <ExplorerCanvas
+          filename={filename}
+          view={view}
+          config={config}
+          mode={props.displayMode === 'alternate' ? 'chart' : 'table'}
+          onAction={handleAction}
+        />
+      )}
+
+      <div className={styles.formsBlock}>
+        <button
+          type="button"
+          className={styles.formsToggle}
+          aria-expanded={showFilters}
+          aria-controls="explorer-forms"
+          onClick={() => setShowFilters((value) => !value)}
+        >
+          <span className={styles.formsChevron} data-open={showFilters ? 'true' : 'false'} aria-hidden="true">›</span>
+          Фильтры, What-If и действия
+        </button>
+        {showFilters && (
+          <div id="explorer-forms" className={styles.formsPanel}>
+            <SchemaRenderer
+              schema={view.schema}
+              onAction={handleAction}
+              onInspect={handleSchemaInspection}
+            />
+          </div>
+        )}
+      </div>
     </section>
   );
 }

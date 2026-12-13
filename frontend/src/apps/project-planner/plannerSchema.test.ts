@@ -12,6 +12,7 @@ import {
   buildPlannerOperation,
   describePlannerOperation,
   isCriticalPlannerAction,
+  nextTaskId,
   planFromPayload,
   summarizeHandoff,
 } from './plannerActions';
@@ -200,6 +201,18 @@ describe('project planner dynamic schema', () => {
     expect(viewModeFromValue('Таймлайн')).toBe('timeline');
     expect(viewModeFromValue('unknown')).toBe('graph');
   });
+
+  it('generates collision-free task ids for the simple add form', () => {
+    const plan = planFromPayload(webRelease);
+    const first = nextTaskId(plan, 'task');
+    expect(first).toMatch(/^task-\d+$/);
+    expect(plan.tasks.some((task) => task.id === first)).toBe(false);
+    expect(nextTaskId({ ...plan, tasks: [...plan.tasks, { ...plan.tasks[0], id: 'task-1' }] }, 'task'))
+      .toBe('task-2');
+    expect(nextTaskId(plan, 'docs')).toBe('docs-1');
+    expect(nextTaskId({ ...plan, tasks: [...plan.tasks, { ...plan.tasks[0], id: 'docs-1' }] }, 'docs'))
+      .toBe('docs-2');
+  });
 });
 
 describe('planner action mapping', () => {
@@ -232,6 +245,19 @@ describe('planner action mapping', () => {
       task: { id: 'docs', title: 'Docs', assignee: 'Writer', duration_days: 2 },
     });
 
+    // The simplified form asks for a title only; the id is generated.
+    const generated = buildPlannerOperation(
+      'add_task',
+      { title: 'Docs', assignee: '', duration_days: 2 },
+      plan,
+      null,
+    );
+    expect(generated).toMatchObject({ action: 'add_task', task: { title: 'Docs', assignee: 'Unassigned' } });
+    if (generated?.action === 'add_task') {
+      expect(generated.task.id).toMatch(/^task-\d+$/);
+      expect(plan.tasks.some((task) => task.id === generated.task.id)).toBe(false);
+    }
+
     expect(buildPlannerOperation(
       'add_dependency',
       { id: 'docs-release', from_task_id: 't4', to_task_id: 't5', relation: '', lag_days: '' },
@@ -246,6 +272,17 @@ describe('planner action mapping', () => {
         relation: 'finish_to_start',
         lag_days: 0,
       },
+    });
+
+    // Reference-style picker: id and relation are derived from the choices.
+    expect(buildPlannerOperation(
+      'add_dependency',
+      { from_task_id: 't1', to_task_id: 't2', depth: 'start_to_start', early: 'Да' },
+      plan,
+      't1',
+    )).toMatchObject({
+      action: 'add_dependency',
+      dependency: { id: 't1-t2', relation: 'start_to_start', lag_days: 0 },
     });
 
     expect(buildPlannerOperation(
@@ -296,7 +333,7 @@ describe('planner action mapping', () => {
     )).toThrow(/целым числом/i);
     expect(() => buildPlannerOperation(
       'add_dependency',
-      { id: 'd', from_task_id: 't1', to_task_id: 't2', relation: 'unknown' },
+      { id: 'd', from_task_id: 't1', to_task_id: 't2', depth: 'unknown' },
       plan,
       null,
     )).toThrow(/finish_to_start/i);

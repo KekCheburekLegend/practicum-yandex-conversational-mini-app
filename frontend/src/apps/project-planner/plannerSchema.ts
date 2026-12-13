@@ -238,7 +238,6 @@ export function buildPlannerSchema(options: PlannerSchemaInput): UISchema {
 
   editNodes.push(
     form('Добавить задачу', 'add_task', [
-      inputField('ID задачи', 'id', 'text', { placeholder: 'docs', required: true }),
       inputField('Название', 'title', 'text', { placeholder: 'Подготовить документацию', required: true }),
       inputField('Исполнитель', 'assignee', 'text', { placeholder: 'Writer' }),
       inputField('Длительность, дн.', 'duration_days', 'number', {
@@ -248,21 +247,22 @@ export function buildPlannerSchema(options: PlannerSchemaInput): UISchema {
         step: 1,
         required: true,
       }),
+      inputField('ID (необязательно)', 'id', 'text', {
+        placeholder: 'Сгенерируется автоматически',
+      }),
     ]),
   );
 
   if (plan.tasks.length >= 2) {
     editNodes.push(
       form('Добавить зависимость', 'add_dependency', [
-        inputField('ID зависимости', 'id', 'text', { placeholder: 'docs-release', required: true }),
-        inputField('От задачи, ID', 'from_task_id', 'text', {
-          value: selectedTaskId ?? '',
-          placeholder: 't1',
-          required: true,
-        }),
-        inputField('К задаче, ID', 'to_task_id', 'text', { placeholder: 't2', required: true }),
-        inputField('Тип связи', 'relation', 'text', { value: 'finish_to_start' }),
+        filter('Задача-начало', 'select_add_dep_from', 'from_task_id', taskIds),
+        filter('Задача-окончание', 'select_add_dep_to', 'to_task_id', taskIds),
+        filter('Порядок', 'select_add_dep_depth', 'depth', ['finish_to_start', 'start_to_start']),
         inputField('Лаг, дн.', 'lag_days', 'number', { value: 0, min: -30, max: 90, step: 1 }),
+        inputField('ID связи (необязательно)', 'id', 'text', {
+          placeholder: 'Сгенерируется как from-to',
+        }),
       ]),
       form('Массовый сдвиг длительностей (критично)', 'bulk_shift_durations', [
         inputField('ID задач через запятую', 'task_ids', 'text', {

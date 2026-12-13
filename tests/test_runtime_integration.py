@@ -180,3 +180,35 @@ def test_research_board_handoff_persists_domain_result(api):
     studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
     assert len(studio_messages) == 1
     assert studio_messages[0]["handoff_payload"]["app_id"] == "research-board"
+
+
+def test_delete_conversation_route_is_mounted_at_prefix():
+    """The delete route must not double the router prefix (regression guard)."""
+    paths = set(main.app.openapi()["paths"])
+    assert "/api/v1/conversations/{conversation_id}" in paths
+    assert "/api/v1/conversations/api/v1/conversations/{conversation_id}" not in paths
+    operations = main.app.openapi()["paths"]["/api/v1/conversations/{conversation_id}"]
+    assert "delete" in operations
+
+
+def test_delete_conversation_removes_it(api):
+    """Regression: the DELETE route must mount at the router prefix.
+
+    The decorator previously repeated ``/api/v1/conversations`` on top of the
+    router prefix, so the endpoint lived at a doubled path and every real
+    delete answered 404 even though the conversation was listed.
+    """
+    routed = api.post("/api/v1/chat/route", json={"query": "Посчитать продажи"})
+    assert routed.status_code == 200
+    conversation_id = routed.json()["conversation_id"]
+
+    listed = {item["id"] for item in api.get("/api/v1/conversations").json()["conversations"]}
+    assert conversation_id in listed
+
+    deleted = api.delete(f"/api/v1/conversations/{conversation_id}")
+    assert deleted.status_code == 204, deleted.text
+
+    remaining = {item["id"] for item in api.get("/api/v1/conversations").json()["conversations"]}
+    assert conversation_id not in remaining
+
+    assert api.delete(f"/api/v1/conversations/{conversation_id}").status_code == 404

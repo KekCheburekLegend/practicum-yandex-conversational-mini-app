@@ -286,3 +286,37 @@ describe('renderer helpers', () => {
       .toEqual({ title: 'Суммы по группам', values: [] });
   });
 });
+
+describe('computed columns', () => {
+  const config = (formulas: DataExplorerConfig['formulas']): DataExplorerConfig => ({
+    filters: [],
+    group_by: null,
+    what_if: null,
+    formulas,
+  });
+
+  it('adds a derived numeric column before filters run', () => {
+    const withFormula = computeDashboard(sourceRows, config([
+      { name: 'total', text: 'total = amount * quantity' },
+    ]));
+    expect(withFormula.rows[0]).toMatchObject({ total: 200 });
+    expect(withFormula.aggregates.sums.total).toBe(200 + 600 + 1200);
+    // Source rows stay untouched.
+    expect(sourceRows[0]).not.toHaveProperty('total');
+  });
+
+  it('allows filtering and grouping by the derived column', () => {
+    const result = computeDashboard(sourceRows, {
+      ...config([{ name: 'total', text: 'total = amount * quantity' }]),
+      filters: [{ column: 'total', operator: 'gte', value: 500 }],
+    });
+    expect(result.rows).toHaveLength(2);
+  });
+
+  it('skips cells that cannot be evaluated instead of writing zero', () => {
+    const result = computeDashboard(sourceRows, config([
+      { name: 'ratio', text: 'ratio = amount / missing' },
+    ]));
+    expect(result.rows.every((row) => !('ratio' in row))).toBe(true);
+  });
+});

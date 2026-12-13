@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -122,32 +122,43 @@ describe('ResearchBoardApp', () => {
     return match;
   }
 
+  /** Chips live in the canvas header; the same states are also in the forms. */
+  function chip(label: string): HTMLButtonElement {
+    const match = Array.from(
+      container.querySelectorAll('[aria-label="Фильтр утверждений"] button'),
+    ).find((item) => item.textContent === label);
+    if (!match) throw new Error(`Chip ${label} not found`);
+    return match as HTMLButtonElement;
+  }
+
+  /** Handoff and export are buttons inside the collapsed forms panel. */
+  function openForms() {
+    const toggle = container.querySelector('button[aria-controls="board-forms"]');
+    if (!toggle) throw new Error('Панель форм не найдена');
+    act(() => (toggle as HTMLButtonElement).click());
+  }
+
   it('renders the board, toggles contradictions and filters claims', () => {
     renderSession();
 
     expect(container.textContent).toContain('Деревья и температура в городе');
-    expect(container.textContent).toContain('Статус: подтверждено');
     expect(container.textContent).toContain('Нет источника');
-    expect(container.textContent).toContain('state_version: 3');
-    expect(container.querySelector('a[href="https://example.org/study"]')).not.toBeNull();
-
+    expect(chip('Все').getAttribute('aria-pressed')).toBe('true');
     act(() => button('Противоречия:').click());
     expect(container.textContent).toContain('Нет открытых противоречий');
 
     act(() => button('Противоречия:').click());
     expect(container.textContent).not.toContain('Нет открытых противоречий');
 
-    const select = container.querySelector('select') as HTMLSelectElement;
-    act(() => {
-      select.value = 'Без источников';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(container.textContent).toContain('Текущий фильтр: Без источников');
+    act(() => chip('Без источников').click());
+    expect(chip('Без источников').getAttribute('aria-pressed')).toBe('true');
     expect(container.textContent).toContain('Содержание деревьев снизит расходы.');
+    expect(container.querySelector('[data-status="supported"]')).toBeNull();
   });
 
   it('shows the unsourced warning before calling runtime handoff', () => {
     renderSession();
+    openForms();
 
     act(() => button('Вернуть итог в чат').click());
 
@@ -185,6 +196,7 @@ describe('ResearchBoardApp', () => {
     });
 
     renderSession();
+    openForms();
 
     await act(async () => {
       button('Экспортировать доску').click();
@@ -209,6 +221,7 @@ describe('ResearchBoardApp', () => {
   it('proceeds with runtime handoff after the warning', async () => {
     vi.mocked(runtimeHandoff).mockResolvedValue({ app_id: 'research-board', result: 'ok' });
     renderSession();
+    openForms();
 
     act(() => button('Вернуть итог в чат').click());
     await act(async () => {

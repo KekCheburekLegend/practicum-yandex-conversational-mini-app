@@ -93,7 +93,7 @@ export function MiniAppScaffold({
   return (
     <section className={styles.session} aria-label={`${title}: сессия`}>
       <div className={styles.sessionBar}>
-        <span>Сессия</span>
+        <span>Сессия {session.session_id.slice(0, 8)}</span>
         <code>{session.session_id}</code>
         <span className={styles.version}>версия {session.state_version}</span>
       </div>

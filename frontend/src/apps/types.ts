@@ -32,6 +32,35 @@ export interface MiniAppSession {
   [key: string]: unknown;
 }
 
+export type CanvasTone = 'default' | 'accent' | 'success' | 'warning' | 'danger';
+
+/** Small, app-owned facts surfaced in the shell status bar and header. */
+export type CanvasMetric = {
+  label: string;
+  value: string;
+  tone?: CanvasTone;
+};
+
+/**
+ * Presentation telemetry reported by a mini-app to the shell. This is not a
+ * backend contract: it only drives the project header and status bar.
+ */
+export type MiniAppStatus = {
+  metrics: CanvasMetric[];
+  /** Number of schedule/report conflicts, when the app has a notion of them. */
+  conflicts?: number;
+  /** Rough completion score for the current synthesis, 0–100. */
+  synthesis?: number;
+};
+
+/** Which of the two canvas views the project header is showing. */
+export type MiniAppDisplayMode = 'primary' | 'alternate';
+
+/** One-shot command sent from the shell toolbar to the active mini-app. */
+export type MiniAppCommand =
+  | { id: number; kind: 'export' }
+  | { id: number; kind: 'save' };
+
 /** Props implemented by every mini-app placeholder/host. */
 export type MiniAppProps = {
   appId: AppId;
@@ -41,6 +70,17 @@ export type MiniAppProps = {
   onSessionChange: (session: MiniAppSession) => void;
   onHandoff: (result: unknown) => void;
   onInspect: (value: unknown) => void;
+  /** Optional shell-to-app display state; apps ignore what they do not need. */
+  displayMode?: MiniAppDisplayMode;
+  /** Optional shell toolbar command (export/save). */
+  command?: MiniAppCommand | null;
+  /** Optional telemetry for the shell status bar. */
+  onStatus?: (appId: AppId, status: MiniAppStatus | null) => void;
+  /**
+   * Optional: lets the shell (AI companion) ask the app to show its own
+   * confirmation dialog when an agent left an operation pending there.
+   */
+  onReviewRequest?: (handler: (() => void) | null) => void;
 };
 
 export type MiniAppComponent = ComponentType<MiniAppProps>;
