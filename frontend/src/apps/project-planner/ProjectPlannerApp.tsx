@@ -17,6 +17,7 @@ import type {
 import {
   applyOperation,
   assessPlan,
+  type PlannerDependency,
   type PlannerPlan,
 } from '../../engines/projectPlanner';
 import type { Inspection } from '../../renderer/schema';
@@ -134,6 +135,8 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [session, setSession] = useState<MiniAppSession | null>(props.session);
+  /** Latest session for queue steps that run after a re-render. */
+  const sessionLive = useRef<MiniAppSession | null>(props.session);
   const [plan, setPlan] = useState<PlannerPlan>(() => planFromPayload(props.session?.payload));
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() =>
     planFromPayload(props.session?.payload).tasks[0]?.id ?? null);
@@ -173,6 +176,11 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   const [changes, setChanges] = useState<string[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const busyRef = useRef(false);
+  /** Latest plan for queued steps; `plan` state is one render behind. */
+  const planLive = useRef<PlannerPlan>(plan);
+  useEffect(() => {
+    planLive.current = plan;
+  }, [plan]);
   /** `add_dependency` + `remove_dependency` must finish before the next pair. */
   const linkBatch = useRef(false);
   const syncedSessionKey = useRef<string | null>(
@@ -221,6 +229,7 @@ export function ProjectPlannerApp(props: MiniAppProps) {
 
     const nextPlan = planFromPayload(incoming.payload);
     syncedSessionKey.current = key;
+    sessionLive.current = incoming;
     setSession(incoming);
     setPlan(nextPlan);
     setSelectedTaskId((current) => (
@@ -249,15 +258,23 @@ export function ProjectPlannerApp(props: MiniAppProps) {
 
   function commitSession(nextSession: MiniAppSession, resetPlan: boolean) {
     syncedSessionKey.current = sessionKey(nextSession);
+    sessionLive.current = nextSession;
     setSession(nextSession);
     armShell(nextSession);
     if (resetPlan) adoptPlan(planFromPayload(nextSession.payload));
   }
 
   function commitView(view: ProjectPlannerSession, resetPlan: boolean): MiniAppSession {
+    // The response echoes the plan from before this operation was applied, so
+    // the view's state is rewritten to the plan the canvas just previewed. The
+    // screen and the session ref therefore always describe the same state, and
+    // the next request in a queue sends the matching version.
     const nextSession = toMiniAppSession(
       'project-planner',
-      view,
+      {
+        ...view,
+        state: { ...view.state, payload: planLive.current as unknown as typeof view.state.payload },
+      },
       props.conversationId,
     );
     commitSession(nextSession, resetPlan);
@@ -302,6 +319,21 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     }
   }
 
+  /**
+   * Re-reads the session after a queued link batch, so the shell cache (and
+   * with it the AI companion) knows the version the canvas just saved.
+   */
+  async function rearmShell() {
+    const current = sessionLive.current;
+    if (!current) return;
+    try {
+      const view = await getProjectPlannerSession(current.session_id);
+      commitView(view, false);
+    } catch {
+      // The canvas already shows the saved plan; a stale cache is harmless.
+    }
+  }
+
   async function refreshAudit(sessionId: string) {
     try {
       const audit = await getProjectPlannerAudit(sessionId);
@@ -335,21 +367,47 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     }
   }
 
-  async function runOperation(operation: FullPlannerOperation) {
-    if (!session || busyRef.current) return;
+  /**
+   * Applies one operation. Returns `true` when the server accepted it, so a
+   * queue of dependent steps can stop at the first rejected one instead of
+   * writing the rest on top of a half-applied change. The session and plan are
+   * read from refs: a queued step runs after the previous step re-rendered,
+   * and must send the version that step produced.
+   */
+  async function runOperation(
+    operation: FullPlannerOperation,
+    fromCanvas = false,
+  ): Promise<boolean> {
+    if (!sessionLive.current || busyRef.current) return false;
     if (pendingConfirmation) {
-      setActionError('Сначала подтвердите или отклоните ожидающую операцию.');
-      setConfirmationOpen(true);
-      return;
+      if (!fromCanvas) {
+        setActionError('Сначала подтвердите или отклоните ожидающую операцию.');
+        setConfirmationOpen(true);
+        return false;
+      }
+      // A canvas gesture is the user's decision to go ahead: drop the stale
+      // preview so the plan on screen matches the server again, then apply
+      // the gesture. The pending gate itself stays until it is answered.
+      setPendingConfirmation(null);
+      setConfirmationOpen(false);
+      try {
+        const view = await getProjectPlannerSession(sessionLive.current.session_id);
+        commitView(view, true);
+      } catch {
+        setActionError('Не удалось обновить план перед изменением. Повторите жест.');
+        return false;
+      }
     }
 
+    const base = sessionLive.current;
+    const currentPlan = planLive.current;
     let preview: PlannerPlan;
     try {
-      preview = applyOperation(plan, operation);
+      preview = applyOperation(currentPlan, operation);
     } catch (error) {
       setActionError(describeError(error));
       setRetryOperation(null);
-      return;
+      return false;
     }
 
     const critical = isCriticalPlannerAction(operation.action);
@@ -366,8 +424,8 @@ export function ProjectPlannerApp(props: MiniAppProps) {
 
     try {
       const view = await projectPlannerAction(
-        session.session_id,
-        session.state_version,
+        base.session_id,
+        base.state_version,
         toApiPlannerOperation(operation),
       );
 
@@ -381,6 +439,7 @@ export function ProjectPlannerApp(props: MiniAppProps) {
           props.conversationId,
         );
         syncedSessionKey.current = sessionKey(nextSession);
+        sessionLive.current = nextSession;
         setSession(nextSession);
         props.onSessionChange(nextSession);
         setPendingConfirmation({ confirmation: view.confirmation, operation });
@@ -391,14 +450,16 @@ export function ProjectPlannerApp(props: MiniAppProps) {
         setChanges((current) => [...current, describePlannerOperation(operation)]);
         setActionNotice(`Сохранено, версия ${nextSession.state_version}.`);
       }
+      return true;
     } catch (error) {
-      adoptPlan(plan);
+      adoptPlan(currentPlan);
       if (error instanceof ApiError && error.status === 409) {
         await reloadAfterConflict(error, operation);
       } else {
         setActionError(describeError(error));
         setRetryOperation(operation);
       }
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -656,20 +717,25 @@ export function ProjectPlannerApp(props: MiniAppProps) {
           // conflict handling and the audit trail stay identical to the forms.
           const task = plan.tasks.find((item) => item.id === taskId);
           if (!task) return;
-          void runOperation({ action: 'update_task', task: { ...task, ...patch } });
+          void runOperation({ action: 'update_task', task: { ...task, ...patch } }, true);
         }}
         onBatchEdit={(current, links) => {
           // Placing a bar changes the links that pin it. The server has no
-          // `update_dependency`, so each old link is replaced by a patched one:
-          // `add_dependency` first (a link never disappears), then
-          // `remove_dependency` of the old id. The queue serializes all calls
-          // because `runOperation` ignores a request while another is in flight.
+          // `update_dependency`, so each old link is replaced by a patched one.
+          // The plan allows one link per task pair, so the old one is removed
+          // first and the patched one is added right after; every call is
+          // queued because `runOperation` ignores a request while another is
+          // in flight.
           if (linkBatch.current) return;
           const jobs: FullPlannerOperation[] = [];
+          // The links the screen shows: `current` is the canvas preview, which
+          // equals the plan the queue reviews step by step.
+          let staged = current;
           for (const link of links) {
-            const previous = current.dependencies.find((dep) => dep.id === link.id);
+            const previous = staged.dependencies.find((dep) => dep.id === link.id);
             if (!previous) {
               jobs.push({ action: 'add_dependency', dependency: link });
+              staged = { ...staged, dependencies: [...staged.dependencies, link] };
               continue;
             }
             if (
@@ -678,20 +744,38 @@ export function ProjectPlannerApp(props: MiniAppProps) {
               && previous.from_task_id === link.from_task_id
               && previous.to_task_id === link.to_task_id
             ) continue;
-            jobs.push({
-              action: 'add_dependency',
-              dependency: { ...link, id: nextLinkId(current, link) },
-            });
+            // A fresh id keeps the audit trail readable; it is free in the
+            // plan being built, not in the one rendered a moment ago.
+            const replacement: PlannerDependency = {
+              ...link,
+              id: nextLinkId(staged, link),
+            };
             jobs.push({ action: 'remove_dependency', dependency_id: previous.id });
+            jobs.push({ action: 'add_dependency', dependency: replacement });
+            staged = {
+              ...staged,
+              dependencies: staged.dependencies
+                .filter((dep) => dep.id !== previous.id)
+                .concat(replacement),
+            };
           }
           if (jobs.length === 0) return;
           linkBatch.current = true;
           void (async () => {
             try {
-              for (const job of jobs) await runOperation(job);
+              for (const job of jobs) {
+                // The old link is gone and the new one is not added yet: a
+                // rejected step leaves the pinned bar where it was, and the
+                // error banner explains why.
+                const applied = await runOperation(job, true);
+                if (!applied) break;
+              }
             } finally {
               linkBatch.current = false;
             }
+            // Refresh the shell's session cache so the companion and the chat
+            // see the schedules the canvas just saved.
+            await rearmShell();
           })();
         }}
         onNotice={setActionNotice}

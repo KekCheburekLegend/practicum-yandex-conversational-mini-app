@@ -12,7 +12,6 @@ import { StudioIcon } from './StudioIcon';
 import { AuthPanel } from './auth/AuthPanel';
 import { OnboardingTour, shouldShowOnboarding } from './onboarding/OnboardingTour';
 import { AppearancePanel } from './settings/AppearancePanel';
-import { CapabilitiesPanel } from './settings/CapabilitiesPanel';
 import { useAppearance } from './settings/useAppearance';
 import {
   getConversationHistory,
@@ -97,10 +96,10 @@ interface AppInspectState {
 }
 
 const CONVERSATION_GROUPS: Record<ConversationGroupKey, string> = {
-  today: 'TODAY',
-  yesterday: 'YESTERDAY',
-  week: 'PREVIOUS 7 DAYS',
-  earlier: 'EARLIER',
+  today: 'Сегодня',
+  yesterday: 'Вчера',
+  week: 'Последние 7 дней',
+  earlier: 'Ранее',
 };
 
 const VIEW_LABELS: Record<AppId, { primary: string; alternate: string }> = {
@@ -650,7 +649,6 @@ export function App() {
   const [activeApp, setActiveApp] = useState<AppId>('data-explorer');
   const [authAttempt, setAuthAttempt] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'appearance' | 'capabilities'>('appearance');
   const [historyOpen, setHistoryOpen] = useState(
     () => typeof window === 'undefined' || window.innerWidth > 900,
   );
@@ -715,7 +713,6 @@ export function App() {
   const avatar = projectInitials(conversation.title);
   const displayName = user?.display_name || user?.username || 'Local workspace';
   const sessionVersion = activeSession?.state_version;
-  const sessionId = activeSession?.session_id;
 
   useEffect(() => {
     let cancelled = false;
@@ -1328,10 +1325,6 @@ export function App() {
         >
           <StudioIcon name="settings" />
         </button>
-        <div className={styles.railIdentity} title={`${displayName} · Vault`}>
-          <span className={styles.railAvatar}>{avatar}</span>
-          <span className={styles.railVault}>v{sessionVersion ?? '1.0'}</span>
-        </div>
       </nav>
 
       <aside
@@ -1341,8 +1334,8 @@ export function App() {
       >
         <header className={styles.historyHeader}>
           <div>
-            <span className={styles.eyebrow}>Workspace</span>
-            <h2>Диалоги</h2>
+            <span className={styles.eyebrow}>Название проекта</span>
+            <h2 title={conversation.title}>{conversation.title}</h2>
           </div>
           <button
             type="button"
@@ -1355,8 +1348,7 @@ export function App() {
           </button>
         </header>
         <div className={styles.historyLegend}>
-          <span>{conversations.length} threads</span>
-          <span className={styles.historyMode}>{historyMode === 'remote' ? 'synced' : 'local'}</span>
+          <span>{conversations.length} диалогов</span>
         </div>
         <nav className={styles.conversationGroups} aria-label="Список диалогов">
           {groups.map((group) => (
@@ -1447,14 +1439,6 @@ export function App() {
                     <h1>{conversation.title}</h1>
                     <span className={styles.projectTag}>{application.name}</span>
                   </div>
-                  <div className={styles.projectMeta}>
-                    <span className={styles.statusDot} data-state={connection} />
-                    <span>{connectionLabel}</span>
-                    <span className={styles.metaDivider} />
-                    <span className={styles.mono} title={sessionId ?? undefined}>
-                      {sessionVersion ? `v${sessionVersion}` : 'draft'}
-                    </span>
-                  </div>
                 </div>
               </div>
               <div className={styles.headerActions}>
@@ -1518,11 +1502,12 @@ export function App() {
                   type="button"
                   className={styles.chatToggle}
                   aria-expanded={chatOpen}
+                  aria-controls="studio-chat"
                   onClick={() => setChatOpen((value) => !value)}
+                  title="Чат этого диалога: все сообщения и ответы Studio"
                 >
                   <StudioIcon name="chat" />
-                  Диалог
-                  <span className={styles.chatCount}>{conversation.messages.length}</span>
+                  Чат
                 </button>
               </div>
             </header>
@@ -1669,14 +1654,6 @@ export function App() {
                   <strong>{metric.value}</strong>
                 </span>
               ))}
-              <span className={styles.statusItem} data-tone={activeInspect?.schema && !activeInspect.schema.valid ? 'danger' : 'default'}>
-                {activeInspect?.schema
-                  ? activeInspect.schema.valid
-                    ? 'schema valid'
-                    : `${activeInspect.schema.errors.length} schema errors`
-                  : 'schema pending'}
-              </span>
-              <span className={styles.statusItem}>{INSPECT_HINT} Inspect · Esc close</span>
               <button
                 type="button"
                 className={styles.statusButton}
@@ -1688,17 +1665,6 @@ export function App() {
                 title="Свернуть панели: канвас занимает весь экран"
               >
                 {focusMode ? 'Выйти из фокуса' : 'Фокус'}
-              </button>
-              <button
-                type="button"
-                className={styles.statusButton}
-                onClick={() => {
-                  setSettingsTab('capabilities');
-                  setSettingsOpen(true);
-                }}
-                title="Что подключено и что ещё не реализовано"
-              >
-                Возможности · есть пробелы
               </button>
             </footer>
           </>
@@ -1712,15 +1678,15 @@ export function App() {
         <>
           <button
             type="button"
-            className={styles.drawerScrim}
+            className={`${styles.drawerScrim} ${companionOpen ? styles.drawerScrimBeside : ''}`}
             aria-label="Закрыть чат"
             onClick={() => setChatOpen(false)}
           />
-          <section className={styles.chatDrawer} aria-label="Чат">
+          <section className={styles.chatDrawer} id="studio-chat" aria-label="Чат">
             <header className={styles.drawerHeader}>
               <div>
-                <span className={styles.eyebrow}>Assistant</span>
-                <h2>Диалог со Studio</h2>
+                <span className={styles.eyebrow}>Чат диалога</span>
+                <h2>Studio</h2>
               </div>
               <div className={styles.drawerHeaderActions}>
                 <span className={styles.chatCount}>{conversation.messages.length}</span>
@@ -1891,65 +1857,17 @@ export function App() {
             <button type="button" className={styles.modalClose} onClick={() => setSettingsOpen(false)} aria-label="Закрыть настройки">
               <StudioIcon name="close" />
             </button>
-            <div
-              className={styles.modalTabs}
-              role="tablist"
-              aria-label="Настройки"
-              onKeyDown={(event) => {
-                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                event.preventDefault();
-                const next = settingsTab === 'appearance' ? 'capabilities' : 'appearance';
-                setSettingsTab(next);
-                requestAnimationFrame(() => {
-                  document.getElementById(`settings-tab-${next}`)?.focus();
-                });
+            <AppearancePanel
+              theme={theme}
+              accent={accent}
+              setTheme={setTheme}
+              setAccent={setAccent}
+              onReplayTour={() => {
+                setSettingsOpen(false);
+                setTourOpen(true);
               }}
-            >
-              <button
-                type="button"
-                role="tab"
-                id="settings-tab-appearance"
-                aria-controls="settings-panel"
-                aria-selected={settingsTab === 'appearance'}
-                tabIndex={settingsTab === 'appearance' ? 0 : -1}
-                onClick={() => setSettingsTab('appearance')}
-              >
-                Внешний вид
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="settings-tab-capabilities"
-                aria-controls="settings-panel"
-                aria-selected={settingsTab === 'capabilities'}
-                tabIndex={settingsTab === 'capabilities' ? 0 : -1}
-                onClick={() => setSettingsTab('capabilities')}
-              >
-                Возможности
-              </button>
-            </div>
-            <div role="tabpanel" id="settings-panel" aria-labelledby={settingsTab === 'appearance' ? 'settings-tab-appearance' : 'settings-tab-capabilities'}>
-              {settingsTab === 'appearance' ? (
-                <AppearancePanel
-                  theme={theme}
-                  accent={accent}
-                  setTheme={setTheme}
-                  setAccent={setAccent}
-                  onReplayTour={() => {
-                    setSettingsOpen(false);
-                    setTourOpen(true);
-                  }}
-                  onClose={() => setSettingsOpen(false)}
-                />
-              ) : (
-                <section className={styles.settings} aria-label="Возможности бэкенда">
-                  <h1>Возможности бэкенда</h1>
-                  <p>Что уже доступно в интерфейсе, что работает частично и что пока не подключено клиентом.</p>
-                  <CapabilitiesPanel />
-                  <button onClick={() => setSettingsTab('appearance')}>Назад к оформлению</button>
-                </section>
-              )}
-            </div>
+              onClose={() => setSettingsOpen(false)}
+            />
           </div>
         </div>
       )}

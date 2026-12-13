@@ -121,6 +121,9 @@
   position: relative;
   height: 36px;
   overflow: hidden;
+  /* Labels are a scale, not content: a press near the timeline must not
+     paint a text selection over them. */
+  user-select: none;
 }
 .timelineTicks > span {
   position: absolute;
@@ -309,11 +312,28 @@
 .editButton:hover { border-color: var(--accent, #5e6ad2); color: var(--accent, #5e6ad2); }
 
 /* Full-size hit area inside a timeline row so the bar can be dragged. */
-.trackSurface { position: absolute; inset: 0; }
+.trackSurface { position: absolute; inset: 0; user-select: none; }
 
 .bar {
   cursor: grab;
   touch-action: none;
+  /* A gesture on the bar must never turn into a text selection of the row
+     label, the tick labels or the rest of the page. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.bar:active { cursor: grabbing; }
+
+/* The bar itself is a 20px strip, so the grab area is extended to the whole
+   34px row height without making the bar look taller: the overhang is
+   transparent and takes no part in the visual layout. */
+.bar::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: 0;
+  bottom: -7px;
+  left: 0;
 }
 .bar:focus-visible {
   outline: 2px solid var(--accent, #5e6ad2);
@@ -340,6 +360,18 @@
 
 /* Live span read-out while a bar is being dragged. */
 .barLabel { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+/* A task without predecessors cannot be dragged along the timeline; the marker
+   says so before the first attempt instead of after a silent refusal. */
+.barPin {
+  overflow: hidden;
+  color: color-mix(in srgb, var(--faint, #5d646a) 90%, white);
+  font-family: var(--font, 'Inter', system-ui, sans-serif);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  opacity: .85;
+}
+.bar[data-pinned='true'] { cursor: default; }
+.bar[data-pinned='true']:hover { border-style: dashed; }
 .barDelta {
   /* The bar carries the live start–end read-out in its aria-label; this badge
      is the same span for sighted users while the drag is in progress. */

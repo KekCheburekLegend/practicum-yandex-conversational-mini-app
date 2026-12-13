@@ -274,8 +274,8 @@ export function AiCompanion({
           >
             {running ? 'Агент работает…' : 'Поручить'}
           </button>
-          <button type="button" className={styles.ghost} onClick={onOpenChat}>
-            Диалог
+          <button type="button" className={styles.ghost} onClick={onOpenChat} title="Открыть чат этого диалога">
+            Весь чат
           </button>
         </div>
       </form>

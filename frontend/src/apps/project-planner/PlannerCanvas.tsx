@@ -291,6 +291,7 @@ function Timeline({
                       totalDays={totalDays}
                       selected={task.id === selectedTaskId}
                       disabled={disabled}
+                      pinned={plan.dependencies.every((dep) => dep.to_task_id !== task.id)}
                       afterChoices={afterChoices(task)}
                       dragging={dragTaskId === task.id}
                       onDragStart={() => setDragTaskId(task.id)}
@@ -349,6 +350,7 @@ function TimelineBar({
   totalDays,
   selected,
   disabled,
+  pinned,
   afterChoices,
   dragging,
   onDragStart,
@@ -365,6 +367,8 @@ function TimelineBar({
   totalDays: number;
   selected: boolean;
   disabled?: boolean;
+  /** No predecessor link to move along: the start day cannot be dragged. */
+  pinned: boolean;
   afterChoices: AfterChoice[];
   /** Another row carries this bar in a native drag. */
   dragging: boolean;
@@ -409,8 +413,10 @@ function TimelineBar({
 
   const drag = usePointerDrag({
     onStart: (event) => {
+      // The edge handle wins over anything else under the press.
+      const target = event.target as HTMLElement;
       modeRef.current =
-        (event.target as HTMLElement).dataset.edge === 'true' ? 'resize' : 'move';
+        target.closest('[data-edge="true"]') !== null ? 'resize' : 'move';
       update(previewSpan(task, modeRef.current, 0));
     },
     onMove: ({ dx }) => update(previewSpan(task, modeRef.current, dayDelta(dx))),
@@ -475,6 +481,7 @@ function TimelineBar({
         data-disabled={disabled ? 'true' : undefined}
         data-editing={changed ? 'true' : undefined}
         data-carrying={dragging ? 'true' : undefined}
+        data-pinned={pinned ? 'true' : undefined}
         draggable={!disabled}
         onDragStart={(event) => {
           // Native drag carries the task id; dropping it on another row means
@@ -487,7 +494,10 @@ function TimelineBar({
         title={
           conflicts.length > 0
             ? conflicts.join('\n')
-            : `${task.title} · ${start}–${end} дн. Тяните полосу, чтобы сменить дату, правый край — длительность.`
+            : pinned
+              ? `«${task.title}» · ${start}–${end} дн. Нет предшественников — сдвинуть старт можно, только добавив зависимость. `
+                + 'Правый край меняет длительность.'
+              : `${task.title} · ${start}–${end} дн. Тяните полосу, чтобы сменить дату, правый край — длительность.`
         }
         onClick={() => onSelect(task.id)}
         onDoubleClick={() => onOpen?.(task.id)}
@@ -510,6 +520,7 @@ function TimelineBar({
             <span className={styles.barFlag} aria-hidden="true">!</span>
           )}
           <span>{task.id}</span>
+          {pinned && !changed && <span className={styles.barPin}>без связи</span>}
           {changed && (
             <span className={styles.barDelta}>
               {start}–{end} дн.
@@ -519,6 +530,7 @@ function TimelineBar({
         <span
           className={styles.resizeHandle}
           data-edge="true"
+          data-no-drag="true"
           title="Потяните, чтобы изменить длительность"
           role="separator"
           aria-orientation="vertical"
@@ -546,7 +558,11 @@ function TimelineBar({
         />
 
         {selected && !disabled && (
-          <span className={styles.barTools} onClick={(event) => event.stopPropagation()}>
+          <span
+            className={styles.barTools}
+            data-no-drag="true"
+            onClick={(event) => event.stopPropagation()}
+          >
             <button
               type="button"
               className={styles.barTool}

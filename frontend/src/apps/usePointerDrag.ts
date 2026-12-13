@@ -31,6 +31,16 @@ function capture(target: HTMLElement, pointerId: number, on: boolean) {
 }
 
 /**
+ * The element under a pointer-down, preferring the real press target.
+ *
+ * Pointer events from `setPointerCapture` are retargeted to the capture
+ * element, so consumers must call this on the press itself, not on the moves.
+ */
+export function pressTarget(event: ReactPointerEvent<HTMLElement>): HTMLElement {
+  return event.target instanceof HTMLElement ? event.target : event.currentTarget;
+}
+
+/**
  * Pointer-drag helper for canvas objects.
  *
  * Uses Pointer Events (not HTML5 drag-and-drop) so it also works inside the
@@ -61,10 +71,11 @@ export function usePointerDrag({
   function onPointerDown(event: ReactPointerEvent<HTMLElement>) {
     if (event.button !== 0) return;
     // Leave interactive children fully usable.
-    const tag = (event.target as HTMLElement).tagName;
+    const pressed = pressTarget(event);
+    const tag = pressed.tagName;
     if (
-      (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'A' || tag === 'BUTTON') &&
-      event.currentTarget !== event.target
+      (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'A' || tag === 'BUTTON')
+      && event.currentTarget !== pressed
     ) {
       return;
     }
@@ -74,6 +85,12 @@ export function usePointerDrag({
       dragging: false,
       pointerId: event.pointerId,
     };
+    // A press on a control inside the object (a select, a small button, the
+    // right-edge handle) belongs to that control: no canvas gesture starts.
+    if (pressed !== event.currentTarget && pressed.closest('[data-no-drag="true"]')) {
+      state.current = null;
+      return;
+    }
     onStart?.(event);
   }
 
