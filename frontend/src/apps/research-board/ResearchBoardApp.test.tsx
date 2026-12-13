@@ -131,12 +131,39 @@ describe('ResearchBoardApp', () => {
     return match as HTMLButtonElement;
   }
 
-  /** Handoff and export are buttons inside the collapsed forms panel. */
-  function openForms() {
-    const toggle = container.querySelector('button[aria-controls="board-forms"]');
-    if (!toggle) throw new Error('Панель форм не найдена');
+  /** Export and handoff are buttons in the tools row; each opens its form. */
+  function openReport() {
+    const toggle = container.querySelector('button[aria-controls="board-report"]');
+    if (!toggle) throw new Error('Сводка доски не найдена');
     act(() => (toggle as HTMLButtonElement).click());
   }
+
+  it('opens a form from the tools row and edits a claim text in place', () => {
+    renderSession();
+
+    act(() => button('Добавить').click());
+    expect(container.querySelector('[data-panel="claim"]')?.textContent)
+      .toContain('Добавить утверждение');
+    act(() => button('Закрыть').click());
+
+    const text = container.querySelector('[data-status="supported"] p');
+    if (!text) throw new Error('Текст утверждения не найден');
+    act(() => (text as HTMLElement).click());
+    const editor = container.querySelector<HTMLTextAreaElement>('textarea');
+    if (!editor) throw new Error('Редактор не открылся');
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    act(() => {
+      setValue?.call(editor, 'Деревья снижают температуру на 3 градуса.');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(button('Сохранить').disabled).toBe(false);
+
+    openReport();
+    expect(container.textContent).toContain('state_version: 3');
+  });
 
   it('renders the board, toggles contradictions and filters claims', () => {
     renderSession();
@@ -144,10 +171,10 @@ describe('ResearchBoardApp', () => {
     expect(container.textContent).toContain('Деревья и температура в городе');
     expect(container.textContent).toContain('Нет источника');
     expect(chip('Все').getAttribute('aria-pressed')).toBe('true');
-    act(() => button('Противоречия:').click());
+    act(() => button('Отчёт').click());
     expect(container.textContent).toContain('Нет открытых противоречий');
 
-    act(() => button('Противоречия:').click());
+    act(() => button('Отчёт').click());
     expect(container.textContent).not.toContain('Нет открытых противоречий');
 
     act(() => chip('Без источников').click());
@@ -158,8 +185,8 @@ describe('ResearchBoardApp', () => {
 
   it('shows the unsourced warning before calling runtime handoff', () => {
     renderSession();
-    openForms();
 
+    act(() => button('Итог в чат').click());
     act(() => button('Вернуть итог в чат').click());
 
     expect(container.textContent).toContain('Вернуть итог с предупреждением');
@@ -196,7 +223,8 @@ describe('ResearchBoardApp', () => {
     });
 
     renderSession();
-    openForms();
+
+    act(() => button('Экспорт').click());
 
     await act(async () => {
       button('Экспортировать доску').click();
@@ -221,8 +249,8 @@ describe('ResearchBoardApp', () => {
   it('proceeds with runtime handoff after the warning', async () => {
     vi.mocked(runtimeHandoff).mockResolvedValue({ app_id: 'research-board', result: 'ok' });
     renderSession();
-    openForms();
 
+    act(() => button('Итог в чат').click());
     act(() => button('Вернуть итог в чат').click());
     await act(async () => {
       button('Всё равно вернуть').click();

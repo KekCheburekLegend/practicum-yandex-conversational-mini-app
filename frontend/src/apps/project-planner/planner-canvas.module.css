@@ -56,6 +56,47 @@
   white-space: nowrap;
 }
 .headerStats dd[data-tone='danger'] { color: var(--danger, #f05252); }
+/* The deadline value is the control: it opens the deadline form in place. */
+.headerStatButton {
+  padding: 0 3px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font: inherit;
+  cursor: pointer;
+}
+.headerStatButton:hover:not(:disabled) {
+  color: var(--text, #e6e8ea);
+  border-color: var(--border-strong, #353a3d);
+}
+.headerStatButton:disabled { opacity: .5; cursor: default; }
+
+.headerTools { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.headerActions { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.headerAction {
+  padding: 2px 7px;
+  color: var(--muted, #8b9298);
+  background: color-mix(in srgb, var(--surface, #121414) 55%, transparent);
+  border: 1px solid var(--border, #24282a);
+  border-radius: 4px;
+  font-size: 9px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.headerAction:hover:not(:disabled) {
+  color: var(--text, #e6e8ea);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, transparent);
+}
+.headerAction:disabled { opacity: .4; cursor: default; }
+
+/* A form or summary opened by a control right next to it. */
+.inlinePanel {
+  padding: 7px 9px;
+  background: color-mix(in srgb, var(--surface, #121414) 45%, transparent);
+  border: 1px solid var(--border, #24282a);
+  border-radius: 5px;
+}
 
 .selection {
   display: flex;
@@ -81,6 +122,37 @@
   color: var(--danger, #f05252);
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 9px;
+}
+.selectionTools {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 2px;
+  border: 1px solid var(--border, #24282a);
+  border-radius: 3px;
+}
+.selectionStep {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 15px;
+  padding: 0;
+  color: var(--muted, #8b9298);
+  background: transparent;
+  border: 0;
+  border-radius: 2px;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.selectionStep:hover:not(:disabled) { color: var(--text, #e6e8ea); background: var(--surface-3, #1d2022); }
+.selectionStep:disabled { opacity: .4; cursor: default; }
+.selectionDay {
+  padding: 0 3px;
+  color: var(--muted, #8b9298);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 8px;
+  white-space: nowrap;
 }
 
 .timelineFrame {
@@ -201,6 +273,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.timelineTitleBlock {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.timelineDependency {
+  overflow: hidden;
+  color: var(--accent, #5e6ad2);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .timelineTrack {
   position: relative;
@@ -295,6 +379,15 @@
 }
 
 .empty { margin: 12px; color: var(--faint, #5d646a); font-size: 10px; }
+.emptyAction {
+  padding: 1px 7px;
+  color: var(--text, #e6e8ea);
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #5e6ad2) 55%, transparent);
+  border-radius: 4px;
+  font-size: 9.5px;
+  cursor: pointer;
+}
 
 /* Canvas editing --------------------------------------------------------- */
 
@@ -417,58 +510,6 @@
 }
 .resizeHandle:hover { background: color-mix(in srgb, var(--accent, #5e6ad2) 45%, transparent); }
 
-/* Selected bar shows day steppers and a "place after…" picker. */
-.barTools {
-  position: absolute;
-  top: -21px;
-  right: -1px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  max-width: 100%;
-  padding: 1px;
-  overflow-x: auto;
-  background: var(--surface-2, #17191a);
-  border: 1px solid var(--border-strong, #353a3d);
-  border-radius: 3px;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, .4);
-  cursor: default;
-}
-.barTool {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 15px;
-  padding: 0;
-  color: var(--muted, #8b9298);
-  background: transparent;
-  border: 0;
-  border-radius: 2px;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-}
-.barTool:hover { color: var(--text, #e6e8ea); background: var(--surface-3, #1d2022); }
-.barToolDay {
-  padding: 0 3px;
-  color: var(--muted, #8b9298);
-  font-family: var(--mono, monospace);
-  font-size: 8px;
-  white-space: nowrap;
-}
-.barToolSelect { display: inline-flex; align-items: center; gap: 2px; }
-.barToolHint { color: var(--faint, #5d646a); font-size: 8px; }
-.barToolSelect select {
-  max-width: 118px;
-  padding: 0 2px;
-  color: var(--text, #e6e8ea);
-  background: var(--surface-3, #1d2022);
-  border: 1px solid var(--border, #24282a);
-  border-radius: 2px;
-  font-size: 8.5px;
-}
-
 /* Drop target while a bar is dragged from another row. */
 .trackSurface[data-drop='true']::before {
   content: '';
@@ -491,6 +532,18 @@
 /* Graph ------------------------------------------------------------------ */
 
 .graphHint { margin: 0; color: var(--faint, #5d646a); font-size: 9.5px; }
+.graphActions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.graphAction {
+  padding: 2px 8px;
+  color: var(--muted, #8b9298);
+  background: color-mix(in srgb, var(--surface, #121414) 55%, transparent);
+  border: 1px solid var(--border, #24282a);
+  border-radius: 4px;
+  font-size: 9.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.graphAction:hover { color: var(--text, #e6e8ea); border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, transparent); }
 
 .graphViewport {
   overflow: auto;
@@ -504,14 +557,25 @@
 }
 
 .graph { position: relative; min-width: 100%; }
+/* The visible line ignores the pointer; a wide transparent copy above it
+   receives the click that opens the link editor. */
+.graphEdges path.edgeHit { stroke: transparent; stroke-width: 12; fill: none; pointer-events: stroke; cursor: pointer; }
+.graphEdges path.edgeHit:hover { stroke: color-mix(in srgb, var(--accent, #5e6ad2) 35%, transparent); }
 .graphEdges { position: absolute; inset: 0; color: var(--border-strong, #353a3d); pointer-events: none; }
-.graphEdges path {
+/* Lines only: the arrowhead path inside <marker> must keep its own fill,
+   otherwise the marker triangle renders invisible. */
+.graphEdges > path,
+.graphEdges > g > path {
   fill: none;
   stroke: var(--border-strong, #353a3d);
   stroke-width: 1.2;
 }
-.graphEdges path[data-tone='accent'] { stroke: color-mix(in srgb, var(--accent, #5e6ad2) 70%, var(--border, #24282a)); }
-.graphEdges path[data-tone='danger'] { stroke: color-mix(in srgb, var(--danger, #f05252) 70%, var(--border, #24282a)); }
+.graphEdges > path[data-tone='accent'],
+.graphEdges > g > path[data-tone='accent'] { stroke: color-mix(in srgb, var(--accent, #5e6ad2) 70%, var(--border, #24282a)); }
+.graphEdges > path[data-tone='danger'],
+.graphEdges > g > path[data-tone='danger'] { stroke: color-mix(in srgb, var(--danger, #f05252) 70%, var(--border, #24282a)); }
+.graphEdges > path[data-focused='true'],
+.graphEdges > g > path[data-focused='true'] { stroke-width: 3; }
 
 .node {
   position: absolute;
@@ -527,7 +591,10 @@
   background: var(--surface, #121414);
   color: var(--text, #e6e8ea);
   user-select: none;
+  cursor: grab;
+  touch-action: none;
 }
+.node[data-dragging='true'] { cursor: grabbing; }
 .node:hover { border-color: var(--muted, #8b9298); background: var(--surface-2, #17191a); }
 .node[data-selected='true'] {
   border-color: var(--accent, #5e6ad2);

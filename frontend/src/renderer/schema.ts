@@ -5,7 +5,7 @@ export type Node =
   | { component_type: 'card'; props: { title: string }; nodes: Node[] }
   | { component_type: 'table'; props: { columns: string[]; rows: string[][] } }
   | { component_type: 'chart'; props: { title: string; values: { label: string; value: number }[] } }
-  | { component_type: 'filter'; props: { label: string; options: string[]; action: string; name?: string } }
+  | { component_type: 'filter'; props: { label: string; options: string[]; action: string; name?: string; value?: string } }
   | { component_type: 'input'; props: {
       label: string;
       name: string;
@@ -83,6 +83,7 @@ const primitives = {
 const optionalProps: Record<string, readonly string[]> = {
   graph: ['title'],
   input: ['placeholder', 'value', 'min', 'max', 'step', 'required'],
+  filter: ['value'],
 };
 const contract = {
   type: 'object', additionalProperties: false,
@@ -97,7 +98,9 @@ const contract = {
         component_type: { const: name },
         props: { type: 'object', additionalProperties: false,
           required: Object.keys(properties).filter(key => !optionalProps[name]?.includes(key)),
-          properties: name === 'filter' ? { ...properties, name: identifier } : properties },
+          properties: name === 'filter'
+            ? { ...properties, value: { type: 'string', minLength: 1, maxLength: 200 }, name: identifier }
+            : properties },
         ...(container ? { nodes: children } : {}),
       },
     };

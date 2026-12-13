@@ -115,10 +115,11 @@ export function usePointerDrag({
   function finish(event: ReactPointerEvent<HTMLElement>) {
     const current = state.current;
     if (!current) return;
+    const delta = deltaOf(event);
     state.current = null;
     if (current.dragging) {
       capture(event.currentTarget, current.pointerId, false);
-      onEnd?.(deltaOf(event), true);
+      onEnd?.(delta, true);
     } else {
       onEnd?.({ dx: 0, dy: 0 }, false);
     }

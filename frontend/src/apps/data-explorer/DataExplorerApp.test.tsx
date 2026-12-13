@@ -108,10 +108,13 @@ describe('DataExplorerApp', () => {
     ));
   }
 
-  /** Opens the collapsed "Фильтры, What-If и действия" panel. */
-  function openForms() {
-    const toggle = container.querySelector('button[aria-controls="explorer-forms"]');
-    if (!toggle) throw new Error('Панель форм не найдена');
+  /** Opens the category picker from the tools row above the table. */
+  function openFilters() {
+    const toggle = [...container.querySelectorAll('button')]
+      .find((candidate) => candidate.getAttribute('aria-expanded') !== null
+        && /Категория|книги|игрушки/.test(candidate.textContent ?? ''))
+      ?? container.querySelector('button[aria-expanded]:not([aria-expanded="false"])');
+    if (!toggle) throw new Error('Кнопка фильтра не найдена');
     act(() => (toggle as HTMLButtonElement).click());
   }
 
@@ -121,19 +124,18 @@ describe('DataExplorerApp', () => {
     expect(container.textContent).toContain('sales.csv');
     expect(container.textContent).toContain('Rows4');
     expect(container.querySelector('table')?.textContent).toContain('книги');
-    expect(container.querySelector('button[aria-controls="explorer-forms"]')?.textContent)
-      .toContain('Фильтры, What-If и действия');
+    expect(container.textContent).toContain('Группировка:');
+    expect(container.textContent).toContain('+ Вычисляемая');
   });
 
-  it('hides filters by default and updates the table without an API call', () => {
+  it('keeps forms closed until a tool button is pressed', () => {
     render();
-    // The What-If sandbox on the canvas owns one column select; the filters are
-    // folded into the forms panel until the user opens it.
+    // Every form, filters included, waits for its own button on the tools row.
     expect(container.querySelectorAll('select')).toHaveLength(0);
 
-    openForms();
+    openFilters();
     const selects = container.querySelectorAll('select');
-    expect(selects.length).toBeGreaterThanOrEqual(2);
+    expect(selects.length).toBeGreaterThanOrEqual(1);
 
     act(() => {
       const category = selects[0] as HTMLSelectElement;
@@ -154,7 +156,7 @@ describe('DataExplorerApp', () => {
       result: { count: 2, sums: { amount: 400 } },
     });
     render();
-    openForms();
+    openFilters();
 
     act(() => {
       const category = container.querySelectorAll('select')[0] as HTMLSelectElement;
@@ -201,7 +203,7 @@ describe('DataExplorerApp', () => {
       new ApiError(409, 'Конфликт версий'),
     );
     render();
-    openForms();
+    openFilters();
 
     act(() => {
       const category = container.querySelectorAll('select')[0] as HTMLSelectElement;

@@ -60,19 +60,19 @@ function input(
   label: string,
   name: string,
   type: 'text' | 'number',
-  props: { placeholder?: string; required?: boolean } = {},
+  props: { placeholder?: string; required?: boolean; value?: string } = {},
 ): Node {
   return {
     component_type: 'input',
     props: { label: clip(label), name, type, ...props },
   };
 }
-
 function filter(
   label: string,
   name: string,
   options: string[],
   action: string,
+  initial?: string,
 ): Node {
   return {
     component_type: 'filter',
@@ -81,6 +81,7 @@ function filter(
       name,
       options: options.slice(0, 100).map((option) => clip(option)),
       action,
+      ...(initial ? { value: clip(initial) } : {}),
     },
   };
 }
@@ -281,8 +282,23 @@ function addClaimForm(): Node {
   ]);
 }
 
-function addSourceForm(): Node {
-  return form('Добавить источник', 'add_source', [
+/** Edit an existing claim: pick it by id, type the new wording. */
+function updateClaimForm(board: Board): Node {
+  return form('Изменить утверждение', 'update_claim', [
+    filter(
+      'Утверждение',
+      'claim_id',
+      board.claims.map((item) => item.id),
+      'select_update_claim',
+    ),
+    input('Новая формулировка', 'claim_text', 'text', {
+      placeholder: 'Новый текст утверждения',
+      required: true,
+    }),
+  ]);
+}
+
+function addSourceForm(): Node {  return form('Добавить источник', 'add_source', [
     input('Название источника', 'source_title', 'text', {
       placeholder: 'Например, отчёт городской администрации',
       required: true,
@@ -419,11 +435,153 @@ function handoffForm(
 }
 
 /**
+ * Builds the read-only board report: header stats and the open contradiction
+ * list. Everything the canvas already shows is skipped, and forms live in
+ * `buildResearchBoardPanel`.
+ */
+export function buildResearchBoardReport(
+  inputModel: ResearchBoardSchemaInput,
+): UISchema {
+  const { board } = inputModel;
+  const summary = boardSummary(board);
+  const openLinks = board.links.filter((link) => link.relation === 'contradicts');
+  return {
+    schema_version: '1.0',
+    app_id: 'research-board',
+    nodes: [headerCard(board, inputModel, summary, openLinks)],
+  };
+}
+
+/** Forms the board opens from a canvas button or the tools row. */
+export type ResearchBoardPanel =
+  | 'claim'
+  | 'claim-edit'
+  | 'source'
+  | 'evidence'
+  | 'link'
+  | 'resolve'
+  | 'delete-claim'
+  | 'delete-links'
+  | 'export'
+  | 'handoff';
+
+/** Opens a claim form with this id already selected (card editor). */
+export type ResearchBoardPanelInput = {
+  board: Board;
+  panel: ResearchBoardPanel;
+  focusClaimId?: string | null;
+  /** Sketch editor on a card: new wording typed in place. */
+  draftText?: string;
+};
+
+/** Reads the fields of a (closed) popover form before it is removed. */
+export function readOpenFormFields(): Record<string, string> {
+  if (typeof document === 'undefined') return {};
+  const form = document.querySelector<HTMLElement>('[data-board-form]');
+  if (!form) return {};
+  const fields: Record<string, string> = {};
+  form.querySelectorAll<HTMLElement>('[data-field]').forEach((field) => {
+    const name = field.dataset.field;
+    if (!name) return;
+    if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) {
+      fields[name] = field.value;
+    } else if (field instanceof HTMLTextAreaElement) {
+      fields[name] = field.value;
+    }
+  });
+  return fields;
+}
+
+export function buildResearchBoardPanel(options: ResearchBoardPanelInput): UISchema {
+  const { board, panel, focusClaimId, draftText } = options;
+  const contradicts = board.links.filter((link) => link.relation === 'contradicts');
+  const preview = buildHandoffPreview(board);
+  const nodes: Node[] = [];
+
+  switch (panel) {
+    case 'claim':
+      nodes.push(addClaimForm());
+      break;
+    case 'claim-edit': {
+      if (board.claims.length === 0) {
+        nodes.push(textNode('На доске ещё нет утверждений.'));
+        break;
+      }
+      const target = board.claims.find((claim) => claim.id === focusClaimId) ?? board.claims[0];
+      nodes.push(
+        textNode(`Утверждение ${target.id}${draftText ? ': правка с карточки' : ''}`),
+        form('Сохранить утверждение', 'update_claim', [
+          filter('Утверждение', 'claim_id', board.claims.map((item) => item.id), 'select_update_claim', target.id),
+          input('Новая формулировка', 'claim_text', 'text', {
+            value: draftText ?? target.text,
+            required: true,
+          }),
+        ]),
+      );
+      break;
+    }
+    case 'source':
+      nodes.push(addSourceForm());
+      break;
+    case 'evidence':
+      if (board.sources.length === 0) {
+        nodes.push(textNode('Сначала добавьте источник — доказательство привязывается к нему.'));
+        break;
+      }
+      nodes.push(addEvidenceForm(board));
+      break;
+    case 'link':
+      if (board.claims.length === 0) {
+        nodes.push(textNode('Сначала добавьте утверждение.'));
+        break;
+      }
+      nodes.push(addLinkForm(board));
+      break;
+    case 'resolve':
+      if (contradicts.length === 0) {
+        nodes.push(textNode('На доске нет противоречий.'));
+        break;
+      }
+      chunk(contradicts, 100).forEach((group, index, groups) => {
+        nodes.push(
+          resolutionForm(
+            board,
+            group,
+            groups.length > 1 ? { index: index + 1, total: groups.length } : undefined,
+          ),
+        );
+      });
+      break;
+    case 'delete-claim':
+      if (board.claims.length === 0) {
+        nodes.push(textNode('На доске ещё нет утверждений.'));
+        break;
+      }
+      nodes.push(deleteClaimForm(board));
+      break;
+    case 'delete-links':
+      if (board.links.length === 0) {
+        nodes.push(textNode('На доске нет связей.'));
+        break;
+      }
+      nodes.push(bulkDeleteLinksForm(board));
+      break;
+    case 'export':
+      nodes.push(exportForm());
+      break;
+    case 'handoff':
+      nodes.push(handoffForm(preview));
+      break;
+    default:
+      break;
+  }
+
+  return { schema_version: '1.0', app_id: 'research-board', nodes };
+}
+
+/**
  * Builds the complete Research Board schema from the local board state.
- *
- * The schema is intentionally rebuilt from `board` instead of reusing the
- * server `ui_schema`: the UI needs inputs, editable forms and client-generated
- * ids that the minimal server schema does not contain.
+ * Kept for contexts that need every form at once (tests, dead-code safety).
  */
 export function buildResearchBoardSchema(inputModel: ResearchBoardSchemaInput): UISchema {
   const { board, filter: boardFilter } = inputModel;
@@ -441,6 +599,7 @@ export function buildResearchBoardSchema(inputModel: ResearchBoardSchemaInput): 
     addSourceForm(),
   ];
 
+  if (board.claims.length > 0) nodes.push(updateClaimForm(board));
   if (board.sources.length > 0) nodes.push(addEvidenceForm(board));
   if (board.claims.length > 0) nodes.push(addLinkForm(board));
   if (contradictionLinks.length > 0) {

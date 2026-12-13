@@ -23,16 +23,28 @@ import styles from './data-explorer.module.css';
 import { ExplorerCanvas } from './ExplorerCanvas';
 import {
   applyConfigAction,
+  buildDataExplorerPanel,
   buildDataExplorerSchema,
   cloneConfig,
   configFromPayload,
   configsEqual,
   datasetFilename,
+  profileColumns,
   readDataset,
   toApiConfiguration,
+  type DataExplorerPanel,
 } from './schema';
 
 const FIXTURES = ['sales.csv', 'sales.json'] as const;
+
+/** Heading over the form opened from the tools row. */
+const PANEL_TITLES: Record<DataExplorerPanel, string> = {
+  category: 'Категория',
+  'group-by': 'Группировка',
+  formula: 'Вычисляемая колонка',
+  'what-if': 'What-If сценарий',
+  reset: 'Сбросить настройки',
+};
 
 function isVersionConflict(error: unknown): boolean {
   if (error instanceof ApiError) return error.status === 409;
@@ -139,7 +151,8 @@ function DataExplorerSessionView(props: SessionProps) {
   const [config, setConfig] = useState(() => cloneConfig(initialConfig));
   const [savedConfig, setSavedConfig] = useState(() => cloneConfig(initialConfig));
   const [savedVersion, setSavedVersion] = useState(session.state_version);
-  const [showFilters, setShowFilters] = useState(false);
+  /** The one form opened from the tools row (it sits right above the table). */
+  const [panel, setPanel] = useState<DataExplorerPanel | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [handingOff, setHandingOff] = useState(false);
@@ -153,6 +166,10 @@ function DataExplorerSessionView(props: SessionProps) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const dirty = !configsEqual(config, savedConfig);
+  /** The `=` filter on a string column is the "category" control in the UI. */
+  const categoryFilter = config.filters.find(
+    (item) => item.operator === 'eq' && typeof item.value === 'string',
+  );
   const view = useMemo(
     () => buildDataExplorerSchema({
       filename,
@@ -160,10 +177,25 @@ function DataExplorerSessionView(props: SessionProps) {
       sourceRows: dataset.rows,
       columns: dataset.columns,
       config,
-      showFilters,
+      showFilters: false,
       dirty,
     }),
-    [filename, savedVersion, dataset.rows, dataset.columns, config, showFilters, dirty],
+    [filename, savedVersion, dataset.rows, dataset.columns, config, dirty],
+  );
+
+  const panelSchema = useMemo(
+    () => (panel
+      ? {
+        schema_version: '1.0' as const,
+        app_id: 'data-explorer',
+        nodes: [buildDataExplorerPanel(
+          panel,
+          { filename, stateVersion: savedVersion, sourceRows: dataset.rows, columns: dataset.columns, config, showFilters: false, dirty },
+          profileColumns(dataset.columns, dataset.rows),
+        )],
+      }
+      : null),
+    [panel, filename, savedVersion, dataset.rows, dataset.columns, config, dirty],
   );
 
   const inspect = props.onInspect;
@@ -276,6 +308,15 @@ function DataExplorerSessionView(props: SessionProps) {
       setConfig(previous => ({ ...previous, what_if: null }));
       return;
     }
+    // The toolbar buttons and the form panels share the same handlers.
+    if (action.action === 'export') {
+      exportSnapshot();
+      return;
+    }
+    if (action.action === 'handoff') {
+      void handleHandoff();
+      return;
+    }
 
     const result = applyConfigAction(config, action, {
       categoryColumn: view.profile.categoryColumn,
@@ -381,7 +422,86 @@ function DataExplorerSessionView(props: SessionProps) {
         >
           {handingOff ? 'Возвращаю итог…' : 'Вернуть итог в чат'}
         </button>
+        <button
+          type="button"
+          onClick={() => handleAction({ app_id: 'data-explorer', action: 'export', payload: {} })}
+          disabled={dirty}
+          title={dirty ? 'Сначала сохраните конфигурацию' : 'Скачать снимок данных'}
+        >
+          Экспорт
+        </button>
       </div>
+
+      {/* Filtering, grouping and derived columns live on the table they change. */}
+      <div className={styles.toolRow}>
+        <div className={styles.toolGroups}>
+          <span className={styles.toolGroup}>
+            <span className={styles.toolGroupLabel}>Фильтр</span>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'category'}
+              onClick={() => setPanel((value) => (value === 'category' ? null : 'category'))}
+            >
+              {categoryFilter?.value ?? 'Категория'}
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'group-by'}
+              onClick={() => setPanel((value) => (value === 'group-by' ? null : 'group-by'))}
+            >
+              Группировка: {config.group_by ?? 'нет'}
+            </button>
+          </span>
+          <span className={styles.toolGroup}>
+            <span className={styles.toolGroupLabel}>Колонки</span>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'formula'}
+              onClick={() => setPanel((value) => (value === 'formula' ? null : 'formula'))}
+            >
+              + Вычисляемая
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'what-if'}
+              onClick={() => setPanel((value) => (value === 'what-if' ? null : 'what-if'))}
+            >
+              What-If
+            </button>
+          </span>
+          <button
+            type="button"
+            className={styles.toolButton}
+            aria-expanded={panel === 'reset'}
+            onClick={() => setPanel((value) => (value === 'reset' ? null : 'reset'))}
+          >
+            Сбросить
+          </button>
+        </div>
+        <span className={styles.savedHint}>
+          {(config.formulas ?? []).length > 0
+            ? `Свои колонки: ${(config.formulas ?? []).map((item) => item.name).join(', ')}`
+            : 'Исходные данные не изменяются'}
+        </span>
+      </div>
+
+      {panelSchema && panel && (
+        <div className={styles.formsPanel} data-panel={panel}>
+          <div className={styles.formsPanelBar}>
+            <span>{PANEL_TITLES[panel]}</span>
+            <button type="button" onClick={() => setPanel(null)}>Закрыть</button>
+          </div>
+          <SchemaRenderer
+            schema={panelSchema}
+            onAction={handleAction}
+            onInspect={handleSchemaInspection}
+          />
+        </div>
+      )}
 
       {notice && <p className={shared.status} role="status">{notice}</p>}
       {actionError && <p className={shared.error} role="alert">{actionError}</p>}
@@ -417,27 +537,19 @@ function DataExplorerSessionView(props: SessionProps) {
         />
       )}
 
-      <div className={styles.formsBlock}>
-        <button
-          type="button"
-          className={styles.formsToggle}
-          aria-expanded={showFilters}
-          aria-controls="explorer-forms"
-          onClick={() => setShowFilters((value) => !value)}
-        >
-          <span className={styles.formsChevron} data-open={showFilters ? 'true' : 'false'} aria-hidden="true">›</span>
-          Фильтры, What-If и действия
-        </button>
-        {showFilters && (
-          <div id="explorer-forms" className={styles.formsPanel}>
-            <SchemaRenderer
-              schema={view.schema}
-              onAction={handleAction}
-              onInspect={handleSchemaInspection}
-            />
+      {panelSchema && panel && (
+        <div className={styles.formsPanel} data-panel={panel}>
+          <div className={styles.formsPanelBar}>
+            <span>{PANEL_TITLES[panel]}</span>
+            <button type="button" onClick={() => setPanel(null)}>Закрыть</button>
           </div>
-        )}
-      </div>
+          <SchemaRenderer
+            schema={panelSchema}
+            onAction={handleAction}
+            onInspect={handleSchemaInspection}
+          />
+        </div>
+      )}
     </section>
   );
 }

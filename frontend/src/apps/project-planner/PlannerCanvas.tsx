@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   findConflictsForTask,
   type PlannerAssessment,
@@ -12,9 +12,6 @@ import { daysFromPixels, previewSpan, type TimelineDragMode } from './timelineDr
 import styles from './planner-canvas.module.css';
 
 type TaskPatch = { duration_days?: number; x?: number; y?: number };
-
-/** Starting-point options for the "поставить после…" picker on a bar. */
-type AfterChoice = { taskId: string; label: string; startDay: number };
 
 type Props = {
   plan: PlannerPlan;
@@ -34,6 +31,23 @@ type Props = {
   onOpenTask?: (taskId: string) => void;
   /** Disabled while another operation is in flight. */
   disabled?: boolean;
+  /** Open the matching form in the panel ("add" for a new task, else a link/task id). */
+  onFocusForm?: (target: 'add' | string) => void;
+  /** Deadline form, shown under the header stat it belongs to. */
+  deadlineForm?: ReactNode;
+  /** Selected task form, shown under the selection strip. */
+  taskForm?: ReactNode;
+  taskPanelOpen?: boolean;
+  /** Link forms hosted by the canvas: add, edit (picked via an edge or a list). */
+  linkPanel?: {
+    panel: 'add' | 'edit' | 'remove';
+    node: ReactNode;
+    /** The link whose editor is open, highlighted in the graph. */
+    focusedLinkId: string | null;
+  };
+  onLinkPanel?: (panel: 'add' | 'edit' | 'remove', linkId: string | null) => void;
+  /** Shown when a link form is open in the timeline view, which has no graph to host it. */
+  fallbackPanel?: ReactNode;
 };
 
 const GRAPH_X_SNAP = 18;
@@ -85,10 +99,26 @@ function Timeline({
   onBatchEdit,
   onOpenTask,
   onNotice,
+  onFocusForm,
+  deadlineForm,
+  taskForm,
+  taskPanelOpen,
+  linkPanel,
+  onLinkPanel,
   disabled,
 }: Omit<Props, 'mode'>) {
   const tasks = assessment.scheduled;
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  const predecessors = useMemo(() => {
+    const result = new Map<string, string[]>();
+    for (const dependency of plan.dependencies) {
+      result.set(dependency.to_task_id, [
+        ...(result.get(dependency.to_task_id) ?? []),
+        dependency.from_task_id,
+      ]);
+    }
+    return result;
+  }, [plan.dependencies]);
 
   const totalDays = Math.max(
     assessment.total_duration_days,
@@ -103,6 +133,8 @@ function Timeline({
 
   const deadline = plan.target_deadline_day ?? null;
   const deadlineLate = deadline !== null && assessment.total_duration_days > deadline;
+  /** Link highlighted while its editor is open (clicked edge or list item). */
+  const focusLink = linkPanel?.focusedLinkId ?? null;
 
   const selected = selectedTaskId ? taskById.get(selectedTaskId) : undefined;
   const selectedConflicts = selectedTaskId
@@ -163,20 +195,6 @@ function Timeline({
     };
   }, [dragTaskId]);
 
-  /** Tasks a bar can be anchored to: everything that ends before its start. */
-  function afterChoices(task: ScheduledTask): AfterChoice[] {
-    return tasks
-      .filter((candidate) => candidate.id !== task.id)
-      .filter((candidate) => !plan.dependencies.some(
-        (dep) => dep.from_task_id === task.id && dep.to_task_id === candidate.id,
-      ))
-      .map((candidate) => ({
-        taskId: candidate.id,
-        label: `${candidate.id} · ${candidate.title} (до дня ${candidate.end_day})`,
-        startDay: candidate.end_day,
-      }));
-  }
-
   return (
     <section className={styles.canvas} aria-label="Диаграмма Ганта">
       <header className={styles.canvasHeader}>
@@ -184,21 +202,75 @@ function Timeline({
           <span className={styles.eyebrow}>Project Planner</span>
           <h2>{plan.title}</h2>
         </div>
-        <dl className={styles.headerStats}>
-          <div><dt>Длительность</dt><dd>{assessment.total_duration_days} дн.</dd></div>
-          <div><dt>Задач</dt><dd>{tasks.length}</dd></div>
-          <div>
-            <dt>Дедлайн</dt>
-            <dd data-tone={deadlineLate ? 'danger' : undefined}>
-              {deadline !== null ? `день ${deadline}` : '—'}
-            </dd>
+        <div className={styles.headerTools}>
+          <dl className={styles.headerStats}>
+            <div><dt>Длительность</dt><dd>{assessment.total_duration_days} дн.</dd></div>
+            <div><dt>Задач</dt><dd>{tasks.length}</dd></div>
+            <div>
+              <dt>Дедлайн</dt>
+              <dd data-tone={deadlineLate ? 'danger' : undefined}>
+                <button
+                  type="button"
+                  className={styles.headerStatButton}
+                  aria-expanded={Boolean(deadlineForm)}
+                  title="Задать или изменить целевой дедлайн"
+                  disabled={disabled}
+                  onClick={() => onFocusForm?.('deadline')}
+                >
+                  {deadline !== null ? `день ${deadline}` : 'задать'}
+                </button>
+              </dd>
+            </div>
+          </dl>
+          <div className={styles.headerActions}>
+            <button
+              type="button"
+              className={styles.headerAction}
+              onClick={() => onFocusForm?.('add')}
+              title="Добавить задачу (откроется форма)"
+              disabled={disabled}
+            >
+              + Задача
+            </button>
+            <button
+              type="button"
+              className={styles.headerAction}
+              onClick={() => onLinkPanel?.('add', null)}
+              title="Связать две задачи"
+              disabled={disabled || plan.tasks.length < 2}
+            >
+              + Связь
+            </button>
+            {plan.dependencies.length > 0 && (
+              <button
+                type="button"
+                className={styles.headerAction}
+                onClick={() => onLinkPanel?.('remove', focusLink)}
+                title="Удалить зависимость"
+                disabled={disabled}
+              >
+                − Связь
+              </button>
+            )}
           </div>
-        </dl>
+        </div>
       </header>
+
+      {deadlineForm && (
+        <div className={styles.inlinePanel} data-panel="deadline">
+          {deadlineForm}
+        </div>
+      )}
 
       <p className={styles.editHint} title="Тяните полосу, чтобы сменить дату (связь пересчитается). Правый край меняет длительность.">
         Потяните полосу · правый край — длительность · Shift + ←/→ — сдвиг
       </p>
+
+      {linkPanel && (
+        <div className={styles.inlinePanel} data-panel={`link-${linkPanel.panel}`}>
+          {linkPanel.node}
+        </div>
+      )}
 
       {selected && (
         <div className={styles.selection} role="status">
@@ -213,13 +285,46 @@ function Timeline({
               {[...new Set(selectedConflicts.map((conflict) => conflict.type))].join(' · ')}
             </span>
           )}
+          {taskPanelOpen && <span className={styles.selectionMeta}>Форма задачи открыта</span>}
+          <span className={styles.selectionTools}>
+            <button
+              type="button"
+              className={styles.selectionStep}
+              title="На день раньше (сдвиг через связь)"
+              aria-label={`Сдвинуть задачу ${selected.id} на день раньше`}
+              disabled={disabled || selected.start_day === 0}
+              onClick={() => moveTask(selected.id, -1)}
+            >
+              ‹
+            </button>
+            <span className={styles.selectionDay}>день {selected.start_day}</span>
+            <button
+              type="button"
+              className={styles.selectionStep}
+              title="На день позже (сдвиг через связь)"
+              aria-label={`Сдвинуть задачу ${selected.id} на день позже`}
+              disabled={disabled}
+              onClick={() => moveTask(selected.id, 1)}
+            >
+              ›
+            </button>
+          </span>
           <button
             type="button"
             className={styles.editButton}
-            onClick={() => onOpenTask?.(selected.id)}
+            aria-expanded={taskPanelOpen}
+            disabled={disabled}
+            title={taskPanelOpen ? 'Скрыть форму задачи' : 'Изменить выбранную задачу'}
+            onClick={() => onFocusForm?.('task')}
           >
             Изменить
           </button>
+        </div>
+      )}
+
+      {taskForm && taskPanelOpen && (
+        <div className={styles.inlinePanel} data-panel="task">
+          {taskForm}
         </div>
       )}
 
@@ -271,7 +376,14 @@ function Timeline({
                     title={`${task.id} — ${task.title}`}
                   >
                     <span className={styles.timelineId}>{task.id}</span>
-                    <span className={styles.timelineTitle}>{task.title}</span>
+                    <span className={styles.timelineTitleBlock}>
+                      <span className={styles.timelineTitle}>{task.title}</span>
+                      {(predecessors.get(task.id) ?? []).length > 0 && (
+                        <span className={styles.timelineDependency}>
+                          после: {(predecessors.get(task.id) ?? []).join(', ')}
+                        </span>
+                      )}
+                    </span>
                   </button>
                   <div
                     className={styles.timelineTrack}
@@ -292,10 +404,9 @@ function Timeline({
                       selected={task.id === selectedTaskId}
                       disabled={disabled}
                       pinned={plan.dependencies.every((dep) => dep.to_task_id !== task.id)}
-                      afterChoices={afterChoices(task)}
                       dragging={dragTaskId === task.id}
                       onDragStart={() => setDragTaskId(task.id)}
-                      onPlaceLink={placeOnDay}
+                      onPlaceLink={(carriedId) => placeOnDay(carriedId, task.start_day)}
                       onSelect={onSelectTask}
                       onOpen={onOpenTask}
                       onResize={(days) => {
@@ -315,7 +426,12 @@ function Timeline({
               );
             })}
             {tasks.length === 0 && (
-              <p className={styles.empty}>По выбранному фильтру задач нет.</p>
+              <p className={styles.empty}>
+                По выбранному фильтру задач нет.{' '}
+                <button type="button" className={styles.emptyAction} onClick={() => onFocusForm?.('add')}>
+                  Добавить задачу
+                </button>
+              </p>
             )}
           </div>
         </div>
@@ -334,6 +450,12 @@ function Timeline({
             : 'не рассчитан (возможен цикл)'}
         </p>
       </footer>
+
+      {linkPanel && (
+        <div className={styles.inlinePanel} data-panel={`link-${linkPanel.panel}`}>
+          {linkPanel.node}
+        </div>
+      )}
     </section>
   );
 }
@@ -341,8 +463,8 @@ function Timeline({
 /**
  * One Gantt bar. Dragging the bar body places the task on the dropped day
  * (re-linking it), dragging its right edge stretches the duration; a click
- * selects, a double click opens the task. Once a bar is selected it shows
- * small controls, so a date can also be changed without precise dragging.
+ * selects, a double click opens the task. Its date is edited by dragging or
+ * with Shift + ←/→; no extra controls float above the bar.
  */
 function TimelineBar({
   task,
@@ -351,7 +473,6 @@ function TimelineBar({
   selected,
   disabled,
   pinned,
-  afterChoices,
   dragging,
   onDragStart,
   onPlaceLink,
@@ -369,12 +490,11 @@ function TimelineBar({
   disabled?: boolean;
   /** No predecessor link to move along: the start day cannot be dragged. */
   pinned: boolean;
-  afterChoices: AfterChoice[];
   /** Another row carries this bar in a native drag. */
   dragging: boolean;
   onDragStart: () => void;
-  /** A bar was dropped onto this one: start `carriedId` on `startDay`. */
-  onPlaceLink: (carriedId: string, startDay: number) => void;
+  /** A bar was dropped onto this one: start `carriedId` on this row's day. */
+  onPlaceLink: (carriedId: string) => void;
   onSelect: (taskId: string) => void;
   onOpen?: (taskId: string) => void;
   onResize: (days: number) => void;
@@ -442,12 +562,6 @@ function TimelineBar({
   const width = Math.max((1 / totalDays) * 100, (duration / totalDays) * 100);
   const changed = preview !== null && (start !== task.start_day || duration !== task.duration_days);
 
-  /** Keyboard/day-button move: ask the parent to re-link and persist. */
-  function nudge(days: number) {
-    if (days === 0) return;
-    onPlace(Math.max(0, task.start_day + days));
-  }
-
   return (
     <div
       ref={trackRef}
@@ -465,8 +579,9 @@ function TimelineBar({
         setDrop(false);
         const carrier = event.dataTransfer.getData('text/plain');
         if (carrier && carrier !== task.id) {
-          // Row-to-row drag: chain the carried task right after this bar.
-          onPlaceLink(carrier, task.end_day);
+          // Row-to-row drag: dropping onto this bar starts the carried task on
+          // the same day, re-linking it to this row's predecessor chain.
+          onPlaceLink(carrier);
           return;
         }        if (/^-?\d+$/.test(carrier)) onPlace(Math.max(0, Number(carrier)));
       }}
@@ -556,55 +671,6 @@ function TimelineBar({
           }}
           onClick={(event) => event.stopPropagation()}
         />
-
-        {selected && !disabled && (
-          <span
-            className={styles.barTools}
-            data-no-drag="true"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <button
-              type="button"
-              className={styles.barTool}
-              title="На день раньше"
-              aria-label={`Сдвинуть задачу ${task.id} на день раньше`}
-              onClick={() => nudge(-1)}
-            >
-              ‹
-            </button>
-            <span className={styles.barToolDay}>дн. {task.start_day}</span>
-            <button
-              type="button"
-              className={styles.barTool}
-              title="На день позже"
-              aria-label={`Сдвинуть задачу ${task.id} на день позже`}
-              onClick={() => nudge(1)}
-            >
-              ›
-            </button>
-            {afterChoices.length > 0 && (
-              <label
-                className={styles.barToolSelect}
-                title="Поставить задачу сразу после выбранной"
-              >
-                <span className={styles.barToolHint}>после</span>
-                <select
-                  value=""
-                  onChange={(event) => {
-                    const choice = afterChoices.find((item) => item.taskId === event.target.value);
-                    if (choice) onPlace(choice.startDay);
-                    event.target.value = '';
-                  }}
-                >
-                  <option value="">…</option>
-                  {afterChoices.map((choice) => (
-                    <option key={choice.taskId} value={choice.taskId}>{choice.label}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </span>
-        )}
       </div>
     </div>
   );
@@ -617,8 +683,11 @@ function Graph({
   onSelectTask,
   onEditTask,
   onOpenTask,
+  onFocusForm,
+  linkPanel,
+  onLinkPanel,
   disabled,
-}: Omit<Props, 'mode'>) {
+}: Omit<Props, 'mode' | 'deadlineForm'>) {
   const layout = useMemo(() => {
     const tasks = assessment.scheduled;
     const ids = new Set(tasks.map((task) => task.id));
@@ -668,8 +737,8 @@ function Graph({
       tasks,
       edges,
       positions,
-      width: Math.max(320, 16 + maxLevel * 198 + 176),
-      height: Math.max(180, 18 + maxRows * 62),
+        width: Math.max(320, 16 + maxLevel * 198 + 176),
+        height: Math.max(180, 18 + maxRows * 62),
     };
   }, [assessment]);
 
@@ -680,10 +749,47 @@ function Graph({
           <span className={styles.eyebrow}>Project Planner</span>
           <h2>{plan.title}</h2>
         </div>
-        <p className={styles.graphHint}>
-          Перетащите задачу, чтобы разложить схему · двойной клик открывает её.
-        </p>
+        <div className={styles.graphActions}>
+          <p className={styles.graphHint}>
+            Перетащите задачу · нажмите связь, чтобы изменить её
+          </p>
+          <button
+            type="button"
+            className={styles.graphAction}
+            onClick={() => onFocusForm?.('add')}
+            title="Добавить задачу (откроется форма)"
+            disabled={disabled}
+          >
+            + Задача
+          </button>
+          <button
+            type="button"
+            className={styles.graphAction}
+            onClick={() => onLinkPanel?.('add', null)}
+            title="Связать две задачи"
+            disabled={disabled || plan.tasks.length < 2}
+          >
+            + Связь
+          </button>
+          {plan.dependencies.length > 0 && (
+            <button
+              type="button"
+              className={styles.graphAction}
+              onClick={() => onLinkPanel?.('remove', linkPanel?.focusedLinkId ?? null)}
+              title="Удалить зависимость"
+              disabled={disabled}
+            >
+              − Связь
+            </button>
+          )}
+        </div>
       </header>
+
+      {linkPanel && (
+        <div className={styles.inlinePanel} data-panel={`link-${linkPanel.panel}`}>
+          {linkPanel.node}
+        </div>
+      )}
 
       <div className={styles.graphViewport}>
         <div className={styles.graph} style={{ width: layout.width, height: layout.height }}>
@@ -695,10 +801,13 @@ function Graph({
           >
             <defs>
               <marker id="planner-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                <path d="M0 0 8 4 0 8Z" fill="currentColor" />
+                <path d="M0 0 8 4 0 8Z" style={{ fill: 'var(--border-strong, #353a3d)' }} />
+              </marker>
+              <marker id="planner-arrow-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0 0 8 4 0 8Z" style={{ fill: 'var(--accent, #5e6ad2)' }} />
               </marker>
               <marker id="planner-arrow-danger" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                <path d="M0 0 8 4 0 8Z" fill="currentColor" />
+                <path d="M0 0 8 4 0 8Z" style={{ fill: 'var(--danger, #f05252)' }} />
               </marker>
             </defs>
             {layout.edges.map((edge) => {
@@ -711,12 +820,27 @@ function Graph({
               const y2 = to.y + 22;
               const bend = Math.max(24, Math.abs(x2 - x1) / 2);
               return (
-                <path
-                  key={edge.id}
-                  d={`M${x1} ${y1} C${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`}
-                  data-tone={edge.has_conflict ? 'danger' : edge.is_critical ? 'accent' : 'default'}
-                  markerEnd={edge.has_conflict ? 'url(#planner-arrow-danger)' : 'url(#planner-arrow)'}
-                />
+                <g key={edge.id}>
+                  <path
+                    className={styles.edgeHit}
+                    d={`M${x1} ${y1} C${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`}
+                    onClick={() => onLinkPanel?.('edit', edge.id)}
+                  >
+                    <title>{`${edge.id}: нажмите, чтобы изменить связь`}</title>
+                  </path>
+                  <path
+                    d={`M${x1} ${y1} C${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`}
+                    data-tone={edge.has_conflict ? 'danger' : edge.is_critical ? 'accent' : 'default'}
+                    data-focused={linkPanel?.focusedLinkId === edge.id ? 'true' : 'false'}
+                    markerEnd={
+                      edge.has_conflict
+                        ? 'url(#planner-arrow-danger)'
+                        : edge.is_critical
+                          ? 'url(#planner-arrow-accent)'
+                          : 'url(#planner-arrow)'
+                    }
+                  />
+                </g>
               );
             })}
           </svg>

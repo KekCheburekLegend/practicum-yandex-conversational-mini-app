@@ -46,13 +46,18 @@ import {
   type PlannerHandoffSummary,
 } from './plannerActions';
 import {
-  buildPlannerSchema,
+  buildPlannerPanelSchema,
+  buildPlannerReportSchema,
   planFilterFromValue,
   viewModeFromValue,
   type PlannerFilter,
+  type PlannerPanel,
   type PlannerViewMode,
 } from './plannerSchema';
 import styles from './project-planner.module.css';
+
+/** Panels hosted by the canvas itself; everything else opens under the tools. */
+const LINK_PANELS = new Set<PlannerPanel>(['link-add', 'link-edit', 'link-remove']);
 
 const FIXTURE_HINTS: Record<ProjectPlannerFixture, string> = {
   'web-release': 'Большой план: дедлайн, отрицательный лаг, перегрузка исполнителя',
@@ -145,9 +150,16 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   );
   const [planFilter, setPlanFilter] = useState<PlannerFilter>('Все');
   const [busy, setBusy] = useState(false);
-  const [formsOpen, setFormsOpen] = useState(false);
-  const [handoffOpen, setHandoffOpen] = useState(true);
+  /**
+   * Which form is open and where it lives: the task form sits in the selection
+   * strip, the deadline form next to the header stat, links in the canvas.
+   */
+  const [panel, setPanel] = useState<PlannerPanel | null>(null);
+  /** Link clicked on the graph: its editor opens with this id preselected. */
+  const [focusLinkId, setFocusLinkId] = useState<string | null>(null);
+  const [handoffOpen] = useState(true);
   const [exportOpen, setExportOpen] = useState(true);
+  const [reportOpen, setReportOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   // Opening the canvas is not a server action, so it must not touch the shell's
   // session cache: the host loads the session itself. Re-sending a mirrored
@@ -183,19 +195,40 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   }, [plan]);
   /** `add_dependency` + `remove_dependency` must finish before the next pair. */
   const linkBatch = useRef(false);
+  /** Extra link ids of a "remove several" form, queued after the first one. */
+  const pendingRemovals = useRef<string[]>([]);
   const syncedSessionKey = useRef<string | null>(
     props.session ? sessionKey(props.session) : null,
   );
 
   const assessment = useMemo(() => assessPlan(plan), [plan]);
-  const schema = useMemo(() => buildPlannerSchema({
-    plan,
-    assessment,
-    stateVersion: session?.state_version ?? 1,
-    viewMode,
-    planFilter,
-    selectedTaskId,
-  }), [plan, assessment, session?.state_version, viewMode, planFilter, selectedTaskId]);
+  const reportSchema = useMemo(
+    () => buildPlannerReportSchema(plan, assessment, session?.state_version ?? 1, planFilter),
+    [plan, assessment, session?.state_version, planFilter],
+  );
+  const panelSchema = useMemo(
+    () => (panel
+      ? buildPlannerPanelSchema({ plan, selectedTaskId, focusLinkId, panel })
+      : null),
+    [panel, plan, selectedTaskId, focusLinkId],
+  );
+
+  /** One reveal point for every canvas shortcut: pick a panel or close it. */
+  const openPanel = useCallback((next: PlannerPanel) => {
+    setPanel((current) => (current === next ? null : next));
+  }, []);
+
+  /** A schema for one panel, rendered where that panel is placed on screen. */
+  const renderPanel = (target: PlannerPanel) => {
+    if (panel !== target || !panelSchema) return undefined;
+    return (
+      <SchemaRenderer
+        schema={panelSchema}
+        onAction={handleSchemaAction}
+        onInspect={handleSchemaInspection}
+      />
+    );
+  };
 
   const closeConfirmation = useCallback(() => setConfirmationOpen(false), []);
 
@@ -543,6 +576,88 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     }
   }
 
+  /**
+   * A changed dependency keeps its id; the server treats an add on an existing
+   * pair as a duplicate, so the link is removed and added back in one queued
+   * batch — the same path the canvas drag uses.
+   */
+  async function updateDependency(action: UIAction) {
+    let next: FullPlannerOperation | null;
+    try {
+      next = buildPlannerOperation(action.action, action.payload, plan, selectedTaskId);
+    } catch (error) {
+      setActionError(describeError(error));
+      setRetryOperation(null);
+      return;
+    }
+    if (!next || next.action !== 'add_dependency') return;
+    const previous = plan.dependencies.find((dep) => dep.id === next.dependency.id);
+    if (!previous) {
+      setActionError(`Связь ${next.dependency.id} не найдена в плане.`);
+      return;
+    }
+    if (
+      previous.relation === next.dependency.relation
+      && previous.lag_days === next.dependency.lag_days
+      && previous.from_task_id === next.dependency.from_task_id
+      && previous.to_task_id === next.dependency.to_task_id
+    ) {
+      setActionNotice(`Связь ${previous.id} не изменилась.`);
+      return;
+    }
+    await runLinkBatch([
+      { action: 'remove_dependency', dependency_id: previous.id },
+      next,
+    ]);
+  }
+
+  /** "Remove several" form: the first id goes through the normal pipeline. */
+  async function removeDependencies(action: UIAction) {
+    pendingRemovals.current = [];
+    let first: FullPlannerOperation | null;
+    try {
+      first = buildPlannerOperation(
+        action.action,
+        action.payload,
+        plan,
+        selectedTaskId,
+        pendingRemovals,
+      );
+    } catch (error) {
+      pendingRemovals.current = [];
+      setActionError(describeError(error));
+      setRetryOperation(null);
+      return;
+    }
+    if (!first) return;
+    const rest = pendingRemovals.current;
+    pendingRemovals.current = [];
+    if (rest.length === 0) {
+      await runOperation(first);
+      return;
+    }
+    await runLinkBatch([
+      first,
+      ...rest.map((id): FullPlannerOperation => ({ action: 'remove_dependency', dependency_id: id })),
+    ]);
+  }
+
+  /** Runs several link operations one after another, stopping on the first error. */
+  async function runLinkBatch(jobs: FullPlannerOperation[]) {
+    linkBatch.current = true;
+    try {
+      for (const job of jobs) {
+        // A rejected step leaves the rest unapplied and the error banner
+        // explains the state the plan is really in.
+        const applied = await runOperation(job);
+        if (!applied) break;
+      }
+    } finally {
+      linkBatch.current = false;
+    }
+    await rearmShell();
+  }
+
   async function handleAction(action: UIAction) {
     const value = typeof action.payload.value === 'string' ? action.payload.value : '';
     if (action.action === 'planner_view_mode') {
@@ -567,6 +682,16 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     }
     if (action.action === 'handoff') {
       await handoff();
+      return;
+    }
+
+    if (action.action === 'update_dependency') {
+      await updateDependency(action);
+      return;
+    }
+
+    if (action.action === 'remove_dependencies') {
+      await removeDependencies(action);
       return;
     }
 
@@ -609,11 +734,9 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     const command = props.command;
     if (!command || command.id === lastCommandId.current) return;
     lastCommandId.current = command.id;
-    if (command.kind === 'export') {
-      void handleAction({ app_id: 'project-planner', action: 'export', payload: {} });
-    } else {
-      setActionNotice('План сохраняется на сервере после каждой подтверждённой операции.');
-    }
+    // Export is a plain button now: the server answers without a confirmation
+    // dialog, so the command runs exactly like the form button.
+    void handleAction({ app_id: 'project-planner', action: 'export', payload: {} });
   }, [props.command]); // handleAction is intentionally read from the current render.
 
   useEffect(() => {
@@ -678,12 +801,16 @@ export function ProjectPlannerApp(props: MiniAppProps) {
       aria-label="Project Planner: сессия"
       aria-busy={busy}
     >
-      <div className={styles.statusRow}>
-        <div className={styles.statusLine} role="status" aria-live="polite">
-          {busy ? 'Выполняю запрос…' : actionNotice ?? 'План синхронизирован с сервером.'}
-        </div>
-        <span className={appStyles.version} title={`Сессия ${session.session_id}`}>
-          v{session.state_version}
+      <div className={appStyles.sessionBar}>
+        <span>Сессия</span>
+        <code>{session.session_id}</code>
+        <span className={appStyles.version}>state_version {session.state_version}</span>
+        <span
+          className={busy ? styles.statusLine : styles.saved}
+          role="status"
+          aria-live="polite"
+        >
+          {busy ? 'Выполняю запрос…' : actionNotice ?? 'Сохранено'}
         </span>
       </div>
 
@@ -781,42 +908,146 @@ export function ProjectPlannerApp(props: MiniAppProps) {
         onNotice={setActionNotice}
         onOpenTask={(taskId) => {
           void handleAction({ app_id: 'project-planner', action: 'planner_select_task', payload: { value: taskId } });
-          setFormsOpen(true);
+          setPanel('task');
         }}
+        onFocusForm={(target) => {
+          // Shortcuts on the canvas open the very form that belongs there.
+          if (target === 'add') {
+            setPanel('task-add');
+            return;
+          }
+          if (target === 'task') {
+            openPanel('task');
+            return;
+          }
+          if (target === 'deadline') {
+            openPanel('deadline');
+            return;
+          }
+          // A task id from a double click or a keyboard Enter.
+          setPanel('task');
+        }}
+        onLinkPanel={(kind, linkId) => {
+          setFocusLinkId(linkId);
+          const next: PlannerPanel = kind === 'add'
+            ? 'link-add'
+            : kind === 'remove' ? 'link-remove' : 'link-edit';
+          setPanel(next);
+        }}
+        deadlineForm={renderPanel('deadline')}
+        taskForm={renderPanel('task')}
+        taskPanelOpen={panel === 'task'}
       />
       <div className={styles.toolRow}>
+        <div className={styles.toolGroups}>
+          <span className={styles.toolGroup}>
+            <span className={styles.toolGroupLabel}>Задача</span>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'task-add'}
+              onClick={() => openPanel('task-add')}
+            >
+              Добавить
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'task'}
+              disabled={!selectedTaskId}
+              title={selectedTaskId ? 'Изменить выбранную задачу' : 'Выберите задачу на канвасе'}
+              onClick={() => openPanel('task')}
+            >
+              Изменить
+            </button>
+            {plan.tasks.length > 1 && (
+              <button
+                type="button"
+                className={styles.toolButton}
+                aria-expanded={panel === 'bulk-shift'}
+                onClick={() => openPanel('bulk-shift')}
+              >
+                Массовый сдвиг
+              </button>
+            )}
+          </span>
+          <span className={styles.toolGroup}>
+            <span className={styles.toolGroupLabel}>Связи</span>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'link-add'}
+              disabled={plan.tasks.length < 2}
+              onClick={() => openPanel('link-add')}
+            >
+              Добавить
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'link-edit'}
+              disabled={plan.dependencies.length === 0}
+              onClick={() => {
+                setFocusLinkId((current) => current ?? plan.dependencies[0]?.id ?? null);
+                setPanel('link-edit');
+              }}
+            >
+              Изменить
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'link-remove'}
+              disabled={plan.dependencies.length === 0}
+              onClick={() => {
+                setFocusLinkId((current) => current ?? plan.dependencies[0]?.id ?? null);
+                setPanel('link-remove');
+              }}
+            >
+              Удалить
+            </button>
+          </span>
+          <button
+            type="button"
+            className={styles.toolButton}
+            aria-expanded={panel === 'export'}
+            onClick={() => openPanel('export')}
+          >
+            Экспорт
+          </button>
+          <button
+            type="button"
+            className={styles.toolButton}
+            aria-expanded={panel === 'handoff'}
+            onClick={() => openPanel('handoff')}
+          >
+            Итог в чат
+          </button>
+        </div>
         <button
           type="button"
           className={styles.formsToggle}
-          onClick={() => setFormsOpen((value) => !value)}
+          aria-expanded={reportOpen}
+          aria-controls="planner-report"
+          title="Сводка плана: версия, конфликты и таблица задач"
+          onClick={() => setReportOpen((value) => !value)}
         >
-          <span className={styles.formsChevron} data-open={formsOpen ? 'true' : 'false'} aria-hidden="true">›</span>
-          Задачи, зависимости и дедлайн
+          <span className={styles.formsChevron} data-open={reportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+          Отчёт
         </button>
-        <button
-          type="button"
-          className={styles.formsToggle}
-          aria-expanded={handoffSummary !== null}
-          aria-controls="planner-handoff"
-          disabled={!handoffSummary}
-          title={handoffSummary ? 'Итог последней передачи в чат' : 'Пока нечего возвращать в чат'}
-          onClick={() => setHandoffOpen((value) => !value)}
-        >
-          <span className={styles.formsChevron} data-open={handoffOpen ? 'true' : 'false'} aria-hidden="true">›</span>
-          Итог в чат
-        </button>
-        <button
-          type="button"
-          className={styles.formsToggle}
-          aria-expanded={exportOpen}
-          aria-controls="planner-export"
-          disabled={exportResult === null}
-          title={exportResult === null ? 'Сначала экспортируйте план (Export в шапке)' : 'Показать последний экспорт'}
-          onClick={() => setExportOpen((value) => !value)}
-        >
-          <span className={styles.formsChevron} data-open={exportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
-          Экспорт
-        </button>
+        {exportResult !== null && (
+          <button
+            type="button"
+            className={styles.formsToggle}
+            aria-expanded={exportOpen}
+            aria-controls="planner-export"
+            title="Показать последний экспорт"
+            onClick={() => setExportOpen((value) => !value)}
+          >
+            <span className={styles.formsChevron} data-open={exportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+            Экспорт
+          </button>
+        )}
         {auditEvents.length > 0 && (
           <button
             type="button"
@@ -841,10 +1072,30 @@ export function ProjectPlannerApp(props: MiniAppProps) {
         )}
       </div>
 
-      {formsOpen && (
-        <div id="planner-forms" className={styles.formsPanel}>
+      {panel && LINK_PANELS.has(panel) && panelSchema && (
+        <div className={styles.formsPanel} data-panel={panel}>
           <SchemaRenderer
-            schema={schema}
+            schema={panelSchema}
+            onAction={handleSchemaAction}
+            onInspect={handleSchemaInspection}
+          />
+        </div>
+      )}
+
+      {panel && panel !== 'task' && !LINK_PANELS.has(panel) && panelSchema && (
+        <div className={styles.formsPanel} data-panel={panel}>
+          <SchemaRenderer
+            schema={panelSchema}
+            onAction={handleSchemaAction}
+            onInspect={handleSchemaInspection}
+          />
+        </div>
+      )}
+
+      {reportOpen && (
+        <div id="planner-report" className={styles.formsPanel} data-panel="report">
+          <SchemaRenderer
+            schema={reportSchema}
             onAction={handleSchemaAction}
             onInspect={handleSchemaInspection}
           />

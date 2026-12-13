@@ -356,7 +356,6 @@
   font-size: 9.5px;
 }
 .signOut:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
-.historyFooter p { margin: 0; color: var(--faint); font-size: 8.5px; line-height: 1.5; }
 
 /* -------------------------------------------------------------------------- */
 /* Main shell                                                                 */
@@ -605,8 +604,7 @@
 .canvasScroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 44px; }
 /* Focus mode: the chart is the screen. Panels hide, the canvas keeps the rest. */
 .shell[data-focus='true'] .canvasScroll { padding: 2px 4px 40px; }
-.shell[data-focus='true'] .statusBar,
-.shell[data-focus='true'] .disclaimer { display: none; }
+.shell[data-focus='true'] .statusBar { display: none; }
 .canvasContent {
   zoom: var(--canvas-scale, 1);
   min-width: 0;
@@ -706,18 +704,6 @@
 .statusMetric[data-tone='danger'] strong { color: var(--danger); }
 .statusMetric[data-tone='warning'] strong { color: var(--warning); }
 .statusMetric[data-tone='success'] strong { color: var(--success); }
-
-.disclaimer {
-  margin: 0;
-  padding: 2px 10px 3px;
-  color: var(--faint);
-  background: #0a0b0c;
-  border-top: 1px solid var(--border);
-  font-size: 7.5px;
-  line-height: 1.4;
-  text-align: right;
-}
-.light .disclaimer { background: #f0f0ed; }
 
 /* -------------------------------------------------------------------------- */
 /* Chat drawer                                                                */
@@ -1261,7 +1247,6 @@
   .statusBar { gap: 5px; font-size: 8px; }
   .statusMetric:nth-of-type(n+4) { display: none; }
   .statusButton { display: none; }
-  .disclaimer { display: none; }
   .chatDrawer { width: calc(100vw - 50px); }
   .inspector { width: calc(100vw - 50px); }
   .drawerScrim { left: 50px; }

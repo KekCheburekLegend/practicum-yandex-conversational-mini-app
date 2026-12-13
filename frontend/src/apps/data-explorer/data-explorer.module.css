@@ -74,40 +74,77 @@
   }
 }
 
-/* Button + inline panel instead of `<details>`: the same row pattern as the
-   planner and the board, so one habit works across all three apps. */
-.formsBlock { display: grid; gap: 6px; justify-items: start; }
-.formsToggle {
+/* Filtering and derived columns are buttons on a row: each opens its own form
+   right under the table, instead of one panel with everything in it. */
+.toolRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.toolGroups { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; }
+.toolGroup {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  color: var(--muted, #8b9298);
-  background: color-mix(in srgb, var(--surface, #121414) 55%, transparent);
+  gap: 3px;
+  padding: 2px 4px 2px 6px;
   border: 1px solid var(--border, #24282a);
-  border-radius: 4px;
+  border-radius: 5px;
+}
+.toolGroupLabel {
+  color: var(--faint, #5d646a);
+  font-size: 8px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.toolButton {
+  max-width: 220px;
+  overflow: hidden;
+  padding: 2px 6px;
+  color: var(--muted, #8b9298);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
   font-size: 9.5px;
+  text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
 }
-.formsToggle:hover { color: var(--text, #e6e8ea); border-color: var(--border-strong, #353a3d); }
-.formsToggle[aria-expanded='true'] {
+.toolButton:hover:not(:disabled) { color: var(--text, #e6e8ea); background: var(--surface-2, #17191a); }
+.toolButton[aria-expanded='true'] {
   color: var(--text, #e6e8ea);
-  border-color: var(--border-strong, #353a3d);
-  background: var(--surface-2, #17191a);
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 45%, transparent);
 }
-.formsChevron {
-  display: inline-block;
-  font-size: 10px;
-  line-height: 1;
-  transition: transform 120ms ease;
-}
-.formsChevron[data-open='true'] { transform: rotate(90deg); }
+.toolButton:disabled { opacity: .45; cursor: default; }
+.savedHint { color: var(--faint, #5d646a); font-size: 9px; }
 
-.formsBlock .formsPanel { width: 100%; }
 .formsPanel {
   padding: 7px 9px;
   background: color-mix(in srgb, var(--surface, #121414) 45%, transparent);
   border: 1px solid var(--border, #24282a);
   border-radius: 5px;
 }
+.formsPanelBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border, #24282a);
+  color: var(--muted, #8b9298);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.formsPanelBar button {
+  padding: 1px 7px;
+  color: var(--faint, #5d646a);
+  background: transparent;
+  border: 1px solid var(--border, #24282a);
+  border-radius: 3px;
+  font-size: 9px;
+  cursor: pointer;
+}
+.formsPanelBar button:hover { color: var(--text, #e6e8ea); }

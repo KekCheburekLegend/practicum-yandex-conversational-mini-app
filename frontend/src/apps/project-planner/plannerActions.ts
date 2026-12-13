@@ -37,7 +37,6 @@ export const PROJECT_PLANNER_FIXTURES = [
 export const CRITICAL_PLANNER_ACTIONS = [
   'delete_task',
   'bulk_shift_durations',
-  'export',
 ] as const;
 
 const CRITICAL_ACTION_SET: ReadonlySet<string> = new Set(CRITICAL_PLANNER_ACTIONS);
@@ -187,6 +186,7 @@ export function buildPlannerOperation(
   payload: PlannerActionPayload,
   plan: PlannerPlan,
   selectedTaskId: string | null,
+  pendingRemovals?: { current: string[] },
 ): FullPlannerOperation | null {
   switch (action) {
     case 'add_task': {
@@ -278,6 +278,39 @@ export function buildPlannerOperation(
     }
     case 'delete_task':
       return { action: 'delete_task', task_id: selectedTask(plan, selectedTaskId).id };
+    case 'update_dependency': {
+      const linkId = textValue(payload, 'id');
+      const link = plan.dependencies.find((dep) => dep.id === linkId);
+      if (!link) throw new Error('Выберите связь для изменения');
+      const depth = textValue(payload, 'depth');
+      return {
+        action: 'add_dependency',
+        dependency: {
+          ...link,
+          relation: depth === 'start_to_start' || depth === 'ss'
+            ? 'start_to_start'
+            : 'finish_to_start',
+          lag_days: integerValueOr(payload, 'lag_days', 'Лаг', link.lag_days),
+        },
+      };
+    }
+    case 'remove_dependencies': {
+      const ids = textValue(payload, 'dependency_ids')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+      if (ids.length === 0) throw new Error('Укажите ID связей через запятую');
+      for (const id of ids) {
+        if (!plan.dependencies.some((dep) => dep.id === id)) {
+          throw new Error(`Связь ${id} не найдена в плане`);
+        }
+      }
+      // The first removal goes through the normal pipeline; the rest follow it
+      // as a queued batch, one operation per link.
+      const [first, ...rest] = ids;
+      if (rest.length > 0 && pendingRemovals) pendingRemovals.current = rest;
+      return { action: 'remove_dependency', dependency_id: first };
+    }
     case 'export':
       return { action: 'export' };
     default:

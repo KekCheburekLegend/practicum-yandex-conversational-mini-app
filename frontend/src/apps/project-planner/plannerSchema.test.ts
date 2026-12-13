@@ -18,12 +18,13 @@ import {
 } from './plannerActions';
 import {
   PLANNER_FILTER_OPTIONS,
-  buildPlannerSchema,
+  buildPlannerPanelSchema,
+  buildPlannerReportSchema,
   filterAssessment,
   planFilterFromValue,
   viewModeFromValue,
   type PlannerFilter,
-  type PlannerViewMode,
+  type PlannerPanel,
 } from './plannerSchema';
 
 const FIXTURES = {
@@ -50,14 +51,11 @@ function allNodes(nodes: readonly Node[], result: Node[] = []): Node[] {
   return result;
 }
 
-type GraphNode = Extract<Node, { component_type: 'graph' }>;
 type TableNode = Extract<Node, { component_type: 'table' }>;
-type TimelineNode = Extract<Node, { component_type: 'timeline' }>;
 type FormNode = Extract<Node, { component_type: 'form' }>;
 
 function schemaFor(
   fixture: keyof typeof FIXTURES,
-  viewMode: PlannerViewMode = 'graph',
   planFilter: PlannerFilter = 'Все',
 ) {
   const plan = planFromPayload(FIXTURES[fixture]);
@@ -65,19 +63,35 @@ function schemaFor(
   return {
     plan,
     assessment,
-    schema: buildPlannerSchema({
-      plan,
-      assessment,
-      stateVersion: 4,
-      viewMode,
-      planFilter,
-      selectedTaskId: plan.tasks[0]?.id ?? null,
-    }),
+    schema: buildPlannerReportSchema(plan, assessment, 4, planFilter),
   };
 }
 
+const PANELS: PlannerPanel[] = [
+  'task',
+  'task-add',
+  'link-add',
+  'link-edit',
+  'link-remove',
+  'deadline',
+  'bulk-shift',
+  'export',
+  'handoff',
+];
+
+function panelForms(panel: PlannerPanel, fixture: keyof typeof FIXTURES = 'web-release') {
+  const plan = planFromPayload(FIXTURES[fixture]);
+  const schema = buildPlannerPanelSchema({
+    plan,
+    selectedTaskId: plan.tasks[0]?.id ?? null,
+    focusLinkId: plan.dependencies[0]?.id ?? null,
+    panel,
+  });
+  return { plan, schema, forms: allNodes(schema.nodes) };
+}
+
 describe('project planner dynamic schema', () => {
-  it('builds a valid graph schema with table strings and every required form', () => {
+  it('builds a read-only, valid report of the plan with a string table', () => {
     const { schema } = schemaFor('web-release');
     expect(inspectSchema(schema), JSON.stringify(inspectSchema(schema).errors)).toEqual({
       valid: true,
@@ -86,16 +100,13 @@ describe('project planner dynamic schema', () => {
 
     const nodes = allNodes(schema.nodes);
     const types = new Set(nodes.map((node) => node.component_type));
-    for (const type of ['card', 'text', 'filter', 'form', 'input', 'graph', 'table'] as const) {
+    for (const type of ['card', 'text', 'table'] as const) {
       expect(types.has(type)).toBe(true);
     }
-    expect(types.has('timeline')).toBe(false);
-
-    const graph = nodes.find((node): node is GraphNode => node.component_type === 'graph');
-    expect(graph).toBeDefined();
-    expect(graph?.props.nodes.map((node) => node.id)).toEqual(['t1', 't2', 't3', 't4', 't5']);
-    expect(graph?.props.nodes[0]).toMatchObject({ critical: true, conflict: true });
-    expect(graph?.props.edges).toHaveLength(5);
+    // The canvas draws the schedule; the report never repeats it.
+    for (const type of ['graph', 'timeline', 'form'] as const) {
+      expect(types.has(type)).toBe(false);
+    }
 
     const table = nodes.find((node): node is TableNode => node.component_type === 'table');
     expect(table).toBeDefined();
@@ -107,26 +118,6 @@ describe('project planner dynamic schema', () => {
       row.length === table.props.columns.length
       && row.every((cell) => typeof cell === 'string'))).toBe(true);
 
-    const forms = nodes.filter((node): node is FormNode => node.component_type === 'form');
-    expect(forms.map((node) => node.props.action)).toEqual(expect.arrayContaining([
-      'update_task',
-      'add_task',
-      'add_dependency',
-      'set_deadline',
-      'bulk_shift_durations',
-      'delete_task',
-      'export',
-      'handoff',
-    ]));
-
-    const filters = nodes
-      .filter((node) => node.component_type === 'filter')
-      .map((node) => node.props.action);
-    expect(filters).toEqual(expect.arrayContaining([
-      'planner_view_mode',
-      'planner_filter_tasks',
-      'planner_select_task',
-    ]));
     expect(nodes.some((node) =>
       node.component_type === 'text'
       && node.props.text.includes('state_version'))).toBe(true);
@@ -135,21 +126,81 @@ describe('project planner dynamic schema', () => {
       && node.props.text.includes('Срыв дедлайна'))).toBe(true);
   });
 
-  it('switches the schema to a timeline view', () => {
-    const { schema } = schemaFor('sprint-clean', 'timeline');
-    expect(inspectSchema(schema)).toEqual({ valid: true, errors: [] });
-    const nodes = allNodes(schema.nodes);
-    const timeline = nodes.find(
-      (node): node is TimelineNode => node.component_type === 'timeline',
+  it('keeps every editing form, one home per action', () => {
+    const actions = new Map<PlannerPanel, string[]>();
+    for (const panel of PANELS) {
+      const { schema, forms } = panelForms(panel);
+      expect(
+        inspectSchema(schema),
+        `${panel}: ${JSON.stringify(inspectSchema(schema).errors)}`,
+      ).toEqual({ valid: true, errors: [] });
+      actions.set(
+        panel,
+        forms
+          .filter((node): node is FormNode => node.component_type === 'form')
+          .map((node) => node.props.action),
+      );
+    }
+
+    expect([...actions.values()].flat().sort()).toEqual([
+      'add_dependency',
+      'add_task',
+      'bulk_shift_durations',
+      'delete_task',
+      'export',
+      'handoff',
+      'remove_dependencies',
+      'set_deadline',
+      'update_dependency',
+      'update_task',
+    ]);
+    expect(actions.get('task')).toEqual(['update_task', 'delete_task']);
+    expect(actions.get('link-edit')).toEqual(['update_dependency']);
+    expect(actions.get('deadline')).toEqual(['set_deadline']);
+  });
+
+  it('preselects the task and the link a canvas gesture asked for', () => {
+    const plan = planFromPayload(webRelease);
+    const taskPanel = allNodes(buildPlannerPanelSchema({
+      plan,
+      selectedTaskId: 't3',
+      panel: 'task',
+    }).nodes);
+    const title = taskPanel.find(
+      (node): node is Extract<Node, { component_type: 'input' }> =>
+        node.component_type === 'input' && node.props.name === 'title',
     );
-    expect(timeline).toBeDefined();
-    expect(timeline?.props.items).toHaveLength(4);
-    expect(timeline?.props.items[0].date).toMatch(/^День \d+–\d+$/);
-    expect(nodes.some((node) => node.component_type === 'graph')).toBe(false);
+    expect(title?.props.value).toBe(plan.tasks.find((task) => task.id === 't3')?.title);
+
+    const linkId = plan.dependencies[2].id;
+    const linkPanel = allNodes(buildPlannerPanelSchema({
+      plan,
+      selectedTaskId: null,
+      focusLinkId: linkId,
+      panel: 'link-edit',
+    }).nodes);
+    const linkSelect = linkPanel.find(
+      (node): node is Extract<Node, { component_type: 'filter' }> =>
+        node.component_type === 'filter' && node.props.name === 'id',
+    );
+    expect(linkSelect?.props.value).toBe(linkId);
+  });
+
+  it('explains a task panel before a task is selected', () => {
+    const { schema, forms } = panelForms('deadline');
+    expect(inspectSchema(schema)).toEqual({ valid: true, errors: [] });
+    expect(forms.some((node) => node.component_type === 'form')).toBe(true);
+
+    const empty = buildPlannerPanelSchema({
+      plan: planFromPayload(webRelease),
+      selectedTaskId: null,
+      panel: 'task',
+    });
+    expect(allNodes(empty.nodes).some((node) => node.component_type === 'form')).toBe(false);
   });
 
   it.each(Object.keys(FIXTURES) as (keyof typeof FIXTURES)[])(
-    'parses the %s fixture and builds valid schemas for every view/filter',
+    'parses the %s fixture and builds a valid report for every filter',
     (fixture) => {
       const plan = planFromPayload(FIXTURES[fixture]);
       const assessment = assessPlan(plan);
@@ -157,41 +208,24 @@ describe('project planner dynamic schema', () => {
         EXPECTED_CONFLICTS[fixture],
       );
 
-      for (const viewMode of ['graph', 'timeline'] as const) {
-        for (const planFilter of PLANNER_FILTER_OPTIONS) {
-          const schema = buildPlannerSchema({
-            plan,
-            assessment,
-            stateVersion: 1,
-            viewMode,
-            planFilter,
-            selectedTaskId: plan.tasks[0]?.id ?? null,
-          });
-          const inspection = inspectSchema(schema);
-          expect(
-            inspection,
-            `${fixture}/${viewMode}/${planFilter}: ${JSON.stringify(inspection.errors)}`,
-          ).toEqual({ valid: true, errors: [] });
-        }
+      for (const planFilter of PLANNER_FILTER_OPTIONS) {
+        const schema = buildPlannerReportSchema(plan, assessment, 1, planFilter);
+        const inspection = inspectSchema(schema);
+        expect(
+          inspection,
+          `${fixture}/${planFilter}: ${JSON.stringify(inspection.errors)}`,
+        ).toEqual({ valid: true, errors: [] });
       }
     },
   );
 
-  it('keeps the overlap fixture graph coordinates and filters visible tasks/edges', () => {
-    const { plan, assessment, schema } = schemaFor('overlap-conflict');
+  it('filters visible tasks and edges for the critical path', () => {
+    const { plan, assessment } = schemaFor('overlap-conflict');
     expect(plan.tasks.find((task) => task.id === 'api')).toMatchObject({ x: 120, y: 180.5 });
 
     const critical = filterAssessment(assessment, 'Критический путь');
     expect(critical.scheduled.map((task) => task.id)).toEqual(['api', 'ui']);
     expect(critical.edges).toHaveLength(1);
-
-    const graph = allNodes(schema.nodes).find(
-      (node): node is GraphNode => node.component_type === 'graph',
-    );
-    expect(graph?.props.nodes.find((node) => node.id === 'api')).toMatchObject({
-      x: 120,
-      y: 180.5,
-    });
   });
 
   it('maps filter labels to engine states', () => {
@@ -349,7 +383,8 @@ describe('planner action mapping', () => {
     ]);
     expect(isCriticalPlannerAction('delete_task')).toBe(true);
     expect(isCriticalPlannerAction('bulk_shift_durations')).toBe(true);
-    expect(isCriticalPlannerAction('export')).toBe(true);
+    // Export is a plain button now: it is not asked for a confirmation.
+    expect(isCriticalPlannerAction('export')).toBe(false);
     expect(isCriticalPlannerAction('update_task')).toBe(false);
 
     const plan = planFromPayload(webRelease);

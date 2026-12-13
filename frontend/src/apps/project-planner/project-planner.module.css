@@ -2,14 +2,6 @@
 .launchGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 5px; }
 .launchGrid button { text-align: left; }
 
-/* Status and version share one quiet line — no box: the canvas is the content. */
-.statusRow {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  padding: 0 1px;
-}
 .statusLine {
   flex: 1;
   min-width: 0;
@@ -20,6 +12,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.saved { color: var(--success, #38b58a); font-size: 9px; }
 
 .errorBanner,
 .pendingBanner {
@@ -219,8 +212,45 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 4px 8px;
 }
+/* Small labelled groups instead of one "everything" panel button. */
+.toolGroups { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; }
+.toolGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px 2px 6px;
+  border: 1px solid var(--border, #24282a);
+  border-radius: 5px;
+}
+.toolGroupLabel {
+  color: var(--faint, #5d646a);
+  font-size: 8px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.toolButton {
+  padding: 2px 6px;
+  color: var(--muted, #8b9298);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: 9.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.toolButton:hover:not(:disabled) {
+  color: var(--text, #e6e8ea);
+  background: var(--surface-2, #17191a);
+}
+.toolButton[aria-expanded='true'] {
+  color: var(--text, #e6e8ea);
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 45%, transparent);
+}
+.toolButton:disabled { opacity: .4; cursor: default; }
 .formsToggle {
   display: inline-flex;
   align-items: center;

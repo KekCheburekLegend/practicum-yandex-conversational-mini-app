@@ -49,7 +49,6 @@ import type { Inspection } from './renderer/schema';
 import type { UIAction } from './renderer/SchemaRenderer';
 
 type ConnectionState = 'checking' | 'online' | 'offline' | 'unauthenticated';
-type HistoryMode = 'remote' | 'local';
 type ChatRole = 'user' | 'studio';
 type ConversationGroupKey = 'today' | 'yesterday' | 'week' | 'earlier';
 
@@ -68,6 +67,10 @@ interface ChatMessageView {
   role: ChatRole;
   content: string;
   appId?: AppId;
+  /** Session the message was produced by, for reopening that exact session. */
+  sessionId?: string;
+  /** State version shown in the message card. */
+  stateVersion?: number;
   candidates?: AppId[];
   /** Query that produced this route message; used for manual re-routing. */
   query?: string;
@@ -83,8 +86,12 @@ interface ConversationView {
   messages: ChatMessageView[];
   sessions: ConversationSessionSummary[];
   activeSessionId: string | null;
-  /** Per-app selected session; several sessions of one app may coexist. */
-  selectedSessionByApp: Partial<Record<AppId, string>>;
+  /**
+   * Per-app selected session; several sessions of one app may coexist.
+   * `null` means "start a new session" and is set when a route message is
+   * opened, so an older session is not reused by mistake.
+   */
+  selectedSessionByApp: Partial<Record<AppId, string | null>>;
   loaded: boolean;
   loading: boolean;
   error: string | null;
@@ -181,6 +188,12 @@ function appIdFromValue(value: unknown): AppId | null {
   return isAppId(candidate) ? candidate : null;
 }
 
+function sessionIdFromValue(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = (value as { session_id?: unknown }).session_id;
+  return typeof candidate === 'string' && candidate.length > 0 ? candidate : null;
+}
+
 function routeFromResponse(response: RouteResponse): RouteInfo {
   return {
     status: response.status,
@@ -235,6 +248,8 @@ function historyMessageToView(message: ChatMessage, index: number): ChatMessageV
     role,
     content: message.content || (message.handoff_payload != null ? 'Итог mini-app сохранён в чат.' : ''),
     appId,
+    sessionId: message.app_session_id ?? undefined,
+    stateVersion: typeof message.state_version === 'number' ? message.state_version : undefined,
     route,
     handoff: message.handoff_payload ?? undefined,
   };
@@ -264,16 +279,32 @@ function mergeHistory(
  *
  * One conversation may hold several sessions of the same app (the backend
  * creates a fresh `AppSession` for every launch). The explicit per-app choice
- * wins; otherwise fall back to the newest session of that app, which is what a
- * repeat launch produces.
+ * wins; `null` means the app must be launched from scratch; otherwise fall back
+ * to the newest session of that app, which is what a repeat launch produces.
  */
 function resolveSessionRef(
   conversation: ConversationView,
   appId: AppId,
 ): ConversationSessionSummary | undefined {
   const selected = conversation.selectedSessionByApp[appId];
+  if (selected === null) return undefined;
   const candidates = conversation.sessions.filter((item) => item.app_id === appId);
-  return candidates.find((item) => item.session_id === selected) ?? candidates.at(-1);
+  if (selected) {
+    // A session opened from a chat message stays selectable even if the
+    // compact conversation summary no longer lists it.
+    return candidates.find((item) => item.session_id === selected)
+      ?? { session_id: selected, app_id: appId };
+  }
+  return candidates.at(-1);
+}
+
+/** Session that was active when the conversation was last used. */
+function lastSessionOf(
+  conversation: ConversationView,
+): ConversationSessionSummary | undefined {
+  const active = conversation.activeSessionId;
+  return conversation.sessions.find((item) => item.session_id === active)
+    ?? conversation.sessions.at(-1);
 }
 
 function upsertSession(
@@ -657,7 +688,6 @@ export function App() {
   const [companionOpen, setCompanionOpen] = useState(
     () => typeof window === 'undefined' || window.innerWidth > 1280,
   );
-  const [focusMode, setFocusMode] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [canvasMode, setCanvasMode] = useState<MiniAppDisplayMode>('primary');
   const [canvasZoom, setCanvasZoom] = useState(1);
@@ -667,7 +697,6 @@ export function App() {
 
   const [user, setUser] = useState<User | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('checking');
-  const [historyMode, setHistoryMode] = useState<HistoryMode>('local');
   const [sending, setSending] = useState(false);
   const [sessionCache, setSessionCache] = useState<
     Record<string, Record<string, MiniAppSession>>
@@ -712,7 +741,6 @@ export function App() {
   const groups = groupConversations(conversations);
   const avatar = projectInitials(conversation.title);
   const displayName = user?.display_name || user?.username || 'Local workspace';
-  const sessionVersion = activeSession?.state_version;
 
   useEffect(() => {
     let cancelled = false;
@@ -725,19 +753,22 @@ export function App() {
         try {
           const summaries = await listConversations();
           if (cancelled) return;
-          setHistoryMode('remote');
           if (summaries.length > 0) {
             const remote = summaries.map(conversationFromSummary);
             setConversations(remote);
             setActiveId(remote[0].id);
+            const firstSession = lastSessionOf(remote[0]);
+            if (firstSession && isAppId(firstSession.app_id)) {
+              setActiveApp(firstSession.app_id);
+            }
           }
         } catch {
-          if (!cancelled) setHistoryMode('local');
+          // Keep the local conversation list when the remote history is
+          // unavailable; the chat itself still works.
         }
       } catch (error) {
         if (!cancelled) {
           setConnection(error instanceof ApiError && error.status === 401 ? 'unauthenticated' : 'offline');
-          setHistoryMode('local');
         }
       }
     })();
@@ -876,8 +907,9 @@ export function App() {
       setConversations((items) => items.map((item) =>
         item.id === target.id ? mergeHistory(item, history) : item,
       ));
-      const lastSession = history.sessions?.at(-1);
-      if (lastSession && isAppId(lastSession.app_id)) setActiveApp(lastSession.app_id);
+      // Do not steal the active app here: history resolves asynchronously and
+      // used to switch away from the app the user had just opened from a route
+      // message. The conversation's last session is restored on selection.
     } catch (error) {
       if (error instanceof TypeError) setConnection('offline');
       setConversations((items) => items.map((item) =>
@@ -900,6 +932,24 @@ export function App() {
   }
 
   function selectConversation(id: string) {
+    // Restore the app of the conversation's last session. Without this the
+    // canvas kept showing whichever app was open before, which looked like the
+    // selected conversation failed to open its session.
+    const target = conversations.find((item) => item.id === id);
+    const lastSession = target ? lastSessionOf(target) : undefined;
+    const appId = lastSession && isAppId(lastSession.app_id) ? lastSession.app_id : null;
+    const sessionId = lastSession?.session_id;
+    if (appId) {
+      setActiveApp(appId);
+      if (sessionId) {
+        setConversations((items) => items.map((item) => item.id === id
+          ? {
+              ...item,
+              selectedSessionByApp: { ...item.selectedSessionByApp, [appId]: sessionId },
+            }
+          : item));
+      }
+    }
     setActiveId(id);
     setDraft('');
     setChatOpen(true);
@@ -1037,8 +1087,21 @@ export function App() {
     }
   }
 
-  function openApp(appId: AppId) {
+  /**
+   * Opens an app. A session id reopens that exact session, `null` starts a new
+   * one (a route message was picked), and `undefined` keeps the current choice
+   * (the app tab was clicked).
+   */
+  function openApp(appId: AppId, sessionId?: string | null) {
     setActiveApp(appId);
+    if (sessionId !== undefined) {
+      setConversations((items) => items.map((item) => item.id === conversation.id
+        ? {
+            ...item,
+            selectedSessionByApp: { ...item.selectedSessionByApp, [appId]: sessionId },
+          }
+        : item));
+    }
     setSettingsOpen(false);
   }
 
@@ -1088,7 +1151,7 @@ export function App() {
   }, []);
 
   /** Switch the canvas to another session of the same app in this conversation. */
-  function selectSession(appId: AppId, sessionId: string) {
+  function selectSession(appId: AppId, sessionId: string | null) {
     setConversations((items) => items.map((item) =>
       item.id === conversation.id
         ? { ...item, selectedSessionByApp: { ...item.selectedSessionByApp, [appId]: sessionId } }
@@ -1169,6 +1232,7 @@ export function App() {
       role: 'studio',
       content: 'Итог mini-app сохранён в чат.',
       appId: appIdFromValue(result) ?? activeApp,
+      sessionId: sessionIdFromValue(result) ?? undefined,
       handoff: result,
     };
     setConversations((items) => items.map((item) =>
@@ -1223,7 +1287,6 @@ export function App() {
     }
     setUser(null);
     setConnection('unauthenticated');
-    setHistoryMode('local');
     setSettingsOpen(false);
   }
 
@@ -1288,11 +1351,9 @@ export function App() {
       : connection === 'unauthenticated'
         ? 'Требуется вход'
         : 'Offline demo';
-
   return (
     <div
       className={`${styles.shell} ${light ? styles.light : ''} ${historyOpen ? '' : styles.historyCollapsed}`}
-      data-focus={focusMode ? 'true' : undefined}
       style={{ '--accent': accent } as CSSProperties}
     >
       <a className={styles.skipLink} href="#workspace-main">К рабочему пространству</a>
@@ -1334,7 +1395,7 @@ export function App() {
       >
         <header className={styles.historyHeader}>
           <div>
-            <span className={styles.eyebrow}>Название проекта</span>
+            <span className={styles.eyebrow}>Conversational Mini-App Studio</span>
             <h2 title={conversation.title}>{conversation.title}</h2>
           </div>
           <button
@@ -1422,7 +1483,6 @@ export function App() {
               </button>
             ) : null}
           </div>
-          <p>{historyMode === 'remote' ? 'История синхронизирована с сервером.' : 'Локальный режим: история доступна до закрытия вкладки.'}</p>
         </footer>
       </aside>
 
@@ -1437,7 +1497,6 @@ export function App() {
                 <div className={styles.projectTitles}>
                   <div className={styles.projectTitleRow}>
                     <h1>{conversation.title}</h1>
-                    <span className={styles.projectTag}>{application.name}</span>
                   </div>
                 </div>
               </div>
@@ -1526,14 +1585,15 @@ export function App() {
                   </button>
                 ))}
               </nav>
-              {appSessions.length > 1 && sessionRef && (
+              {(appSessions.length > 1 || (appSessions.length > 0 && !sessionRef)) && (
                 <label className={styles.sessionPicker}>
                   <span>Сессия</span>
                   <select
-                    value={sessionRef.session_id}
-                    onChange={(event) => selectSession(activeApp, event.target.value)}
+                    value={sessionRef?.session_id ?? ''}
+                    onChange={(event) => selectSession(activeApp, event.target.value || null)}
                     aria-label={`Сессия ${application.name}: всего ${appSessions.length}`}
                   >
+                    {!sessionRef && <option value="">Новая сессия</option>}
                     {appSessions.map((item, index) => (
                       <option key={item.session_id} value={item.session_id}>
                         {`№${index + 1} · v${item.current_version ?? 1}`}
@@ -1585,7 +1645,7 @@ export function App() {
                       : (
                         <>
                           <ApplicationComponent
-                            key={`${conversation.id}:${activeApp}`}
+                            key={`${conversation.id}:${activeApp}:${sessionRef?.session_id ?? 'new'}`}
                             appId={activeApp}
                             conversationId={conversation.remoteId ?? conversation.id}
                             session={activeSession}
@@ -1640,38 +1700,8 @@ export function App() {
             />
             </div>
 
-            <footer className={styles.statusBar}>
-              <span className={styles.statusItem}>
-                <span className={styles.statusDot} data-state={connection} />
-                {connectionLabel}
-              </span>
-              <span className={styles.statusItem}>{application.name}</span>
-              <span className={styles.statusItem}>{sessionVersion ? `v${sessionVersion}` : 'draft'}</span>
-              <span className={styles.statusSpacer} />
-              {activeStatus?.metrics.slice(0, 5).map((metric) => (
-                <span key={metric.label} className={styles.statusMetric} data-tone={metric.tone ?? 'default'}>
-                  <span>{metric.label}</span>
-                  <strong>{metric.value}</strong>
-                </span>
-              ))}
-              <button
-                type="button"
-                className={styles.statusButton}
-                aria-pressed={focusMode}
-                onClick={() => {
-                  if (!focusMode) setCompanionOpen(false);
-                  setFocusMode((value) => !value);
-                }}
-                title="Свернуть панели: канвас занимает весь экран"
-              >
-                {focusMode ? 'Выйти из фокуса' : 'Фокус'}
-              </button>
-            </footer>
           </>
         )}
-        <p className={styles.disclaimer}>
-          Самостоятельная платформа. Обязательная или официальная интеграция с ChatGPT/OpenAI отсутствует.
-        </p>
       </main>
 
       {chatOpen && (
@@ -1750,8 +1780,18 @@ export function App() {
                       {message.route && <RouteMeta route={message.route} />}
                       {app && (
                         <div className={styles.launchCard}>
-                          <div><span>Приложение</span><strong>{app.name}</strong></div>
-                          <button type="button" className={styles.launchButton} onClick={() => openApp(app.appId)}>
+                          <div>
+                            <span>Приложение</span>
+                            <strong>
+                              {app.name}
+                              {message.stateVersion != null ? ` · v${message.stateVersion}` : ''}
+                            </strong>
+                          </div>
+                          <button
+                            type="button"
+                            className={styles.launchButton}
+                            onClick={() => openApp(app.appId, message.sessionId ?? null)}
+                          >
                             Открыть mini-app ↗
                           </button>
                         </div>
