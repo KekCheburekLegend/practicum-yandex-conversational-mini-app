@@ -275,6 +275,7 @@ export function App() {
   const [authAttempt, setAuthAttempt] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState<'chat' | 'app'>('chat');
   const { theme, accent, light, setTheme, setAccent } = useAppearance();
 
   const [user, setUser] = useState<User | null>(null);
@@ -428,14 +429,17 @@ export function App() {
   }
 
   function createConversation() {
+    setSettingsOpen(false);
     const next = newConversation();
     setConversations((items) => [next, ...items]);
     setActiveId(next.id);
     setDraft('');
     setSidebarOpen(false);
+    setWorkspaceView('chat');
   }
 
   function selectConversation(id: string) {
+    setWorkspaceView('chat');
     setActiveId(id);
     setDraft('');
     setSidebarOpen(false);
@@ -574,6 +578,7 @@ export function App() {
   }
 
   function openApp(appId: AppId) {
+    setWorkspaceView('app');
     setActiveApp(appId);
     setSettingsOpen(false);
   }
@@ -634,6 +639,7 @@ export function App() {
   }, []);
 
   async function handleHandoff(result: unknown) {
+    setWorkspaceView('chat');
     if (conversation.remoteId) {
       try {
         const history = await getConversationHistory(conversation.remoteId);
@@ -694,11 +700,11 @@ export function App() {
       style={{ '--accent': accent } as CSSProperties}>
       <aside className={styles.rail} aria-label="Разделы Studio">
         <span className={styles.logo} aria-label="Studio"><StudioIcon name="studio" /></span>
-        <button aria-label="Открыть чат" aria-pressed={!settingsOpen} onClick={() => setSettingsOpen(false)}><StudioIcon name="chat" /></button>
+        <button aria-label="Открыть чат" aria-pressed={!settingsOpen} onClick={() => { setSettingsOpen(false); setWorkspaceView('chat'); }}><StudioIcon name="chat" /></button>
         <button aria-label="Настройки оформления" aria-pressed={settingsOpen} onClick={() => setSettingsOpen(true)}><StudioIcon name="settings" /></button>
       </aside>
       <aside id="conversations" className={`${styles.sidebar} ${sidebarOpen ? styles.sidebarOpen : ''}`} aria-label="Диалоги">
-        <div className={styles.sidebarHeading}><strong>Studio</strong>
+        <div className={styles.sidebarHeading}><strong>Studio<span className={styles.brandCaption}>Mini-app workspace</span></strong>
           <button className={styles.closeSidebar} aria-label="Закрыть список диалогов" onClick={() => setSidebarOpen(false)}>×</button>
         </div>
         <button className={styles.newChat} onClick={createConversation}><StudioIcon name="plus" /> Новый диалог</button>
@@ -717,13 +723,14 @@ export function App() {
         </p>
         <footer>Conversational<br />Mini-App Studio</footer>
       </aside>
-      <main className={styles.main}>
+      <a className={styles.skipLink} href="#workspace-main">К рабочему пространству</a>
+      <main id="workspace-main" className={styles.main} tabIndex={-1}>
         <header className={styles.header}>
           <button className={styles.menuButton} aria-label="Список диалогов" aria-controls="conversations"
             aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
           <nav className={styles.tabs} aria-label="Mini-app">
             {miniAppRegistry.map((item) => <button key={item.appId} aria-pressed={!settingsOpen && item.appId === activeApp}
-              onClick={() => { setActiveApp(item.appId); setSettingsOpen(false); }}>{item.name}</button>)}
+              onClick={() => openApp(item.appId)}><StudioIcon name={item.appId} />{item.name}</button>)}
           </nav>
           <span
             className={`${styles.demo} ${connection === 'offline' ? styles.demoOffline : ''}`}
@@ -732,8 +739,13 @@ export function App() {
             {connection === 'checking' ? 'Подключение…' : connection === 'online' ? 'Онлайн' : connection === 'unauthenticated' ? 'Нужен вход' : 'Офлайн-демо'}
           </span>
         </header>
-        {connection === 'unauthenticated' ? <AuthPanel onAuthenticated={() => { setConnection('checking'); setAuthAttempt(value => value + 1); }} /> : settingsOpen ? <AppearancePanel theme={theme} accent={accent} setTheme={setTheme} setAccent={setAccent} onClose={() => setSettingsOpen(false)} /> : <div className={styles.workspace}>
+        {connection === 'unauthenticated' ? <AuthPanel onAuthenticated={() => { setConnection('checking'); setAuthAttempt(value => value + 1); }} /> : settingsOpen ? <AppearancePanel theme={theme} accent={accent} setTheme={setTheme} setAccent={setAccent} onClose={() => setSettingsOpen(false)} /> : <div className={`${styles.workspace} ${workspaceView === 'app' ? styles.showApp : styles.showChat}`}>
+          <nav className={styles.viewSwitch} aria-label="Вид рабочего пространства">
+            <button type="button" aria-pressed={workspaceView === 'chat'} onClick={() => setWorkspaceView('chat')}><StudioIcon name="chat" />Чат</button>
+            <button type="button" aria-pressed={workspaceView === 'app'} onClick={() => setWorkspaceView('app')}><StudioIcon name={activeApp} />Приложение</button>
+          </nav>
           <section className={styles.chat} aria-label="Чат">
+            <div className={styles.chatHeading}><StudioIcon name="chat" /><span>Диалог со Studio</span><span className={styles.chatCount}>{conversation.messages.length}</span></div>
             <div className={styles.messages}>
               {conversation.loading && <p className={styles.notice} role="status">Загружаю историю диалога…</p>}
               {conversation.error && <div className={styles.notice} role="alert">
@@ -742,13 +754,13 @@ export function App() {
               </div>}
               {conversation.messages.length === 0 && !conversation.loading && <div className={styles.welcome}>
                 <span className={styles.welcomeIcon}><StudioIcon name="studio" /></span>
-                <h1>С чего начнём?</h1>
-                <p>Опишите задачу в чате — маршрутизатор выберет mini-app, а результат вернётся в диалог.</p>
+                <h1>От идеи<br />к результату.</h1>
+                <p>Обсудите задачу, откройте нужный инструмент и верните готовый результат в диалог.</p>
                 <div className={styles.suggestions}>
                   {miniAppRegistry.map((item) => <button key={item.appId} onClick={() => {
                     setActiveApp(item.appId);
                     setDraft(`Открыть ${item.name}`);
-                  }}><strong>{item.name} ↗</strong><span>{item.description}</span></button>)}
+                  }}><span className={styles.suggestionIcon}><StudioIcon name={item.appId} /></span><span className={styles.suggestionText}><strong>{item.name}</strong><span>{item.description}</span></span><span aria-hidden="true">↗</span></button>)}
                 </div>
               </div>}
               <div role="log" aria-label="Сообщения" aria-live="polite" aria-relevant="additions">
@@ -785,7 +797,7 @@ export function App() {
             </div>
             <form className={styles.composer} onSubmit={sendMessage}>
               <label htmlFor="message">Сообщение для Studio</label>
-              <div><textarea id="message" value={draft} maxLength={4000} rows={2}
+              <div><textarea id="message" value={draft} name="message" maxLength={4000} rows={2}
                 disabled={sending || conversation.loading}
                 onChange={(event) => setDraft(event.target.value)} placeholder="Опишите задачу…"
                 onKeyDown={(event) => {
@@ -800,7 +812,7 @@ export function App() {
             </form>
           </section>
           <section className={styles.appPanel} aria-labelledby="app-title">
-            <div className={styles.panelHeading}><span>РАБОЧЕЕ ПРОСТРАНСТВО</span><span>◈</span></div>
+            <div className={styles.panelHeading}><span><StudioIcon name={activeApp} />Рабочее пространство</span><span className={styles.appBadge}>Mini-app</span></div>
             <h2 id="app-title">{application.name}</h2>
             <p>{application.description}</p>
             {conversation.loading
