@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import styles from './App.module.css';
+import { StudioIcon } from './StudioIcon';
 import { AuthPanel } from './auth/AuthPanel';
 import { AppearancePanel } from './settings/AppearancePanel';
 import { useAppearance } from './settings/useAppearance';
@@ -340,7 +341,7 @@ export function App() {
   }, [authAttempt]);
 
   useEffect(() => {
-    endOfMessages.current?.scrollIntoView({ block: 'nearest' });
+    if (conversation.messages.length > 0) endOfMessages.current?.scrollIntoView({ block: 'nearest' });
   }, [conversation.id, conversation.messages.length]);
 
   useEffect(() => {
@@ -692,21 +693,21 @@ export function App() {
     <div className={`${styles.shell} ${light ? styles.light : ''}`}
       style={{ '--accent': accent } as CSSProperties}>
       <aside className={styles.rail} aria-label="Разделы Studio">
-        <span className={styles.logo} aria-label="Studio">S</span>
-        <button aria-label="Открыть чат" aria-pressed={!settingsOpen} onClick={() => setSettingsOpen(false)}>◈</button>
-        <button aria-label="Настройки оформления" aria-pressed={settingsOpen} onClick={() => setSettingsOpen(true)}>⚙</button>
+        <span className={styles.logo} aria-label="Studio"><StudioIcon name="studio" /></span>
+        <button aria-label="Открыть чат" aria-pressed={!settingsOpen} onClick={() => setSettingsOpen(false)}><StudioIcon name="chat" /></button>
+        <button aria-label="Настройки оформления" aria-pressed={settingsOpen} onClick={() => setSettingsOpen(true)}><StudioIcon name="settings" /></button>
       </aside>
       <aside id="conversations" className={`${styles.sidebar} ${sidebarOpen ? styles.sidebarOpen : ''}`} aria-label="Диалоги">
         <div className={styles.sidebarHeading}><strong>Studio</strong>
           <button className={styles.closeSidebar} aria-label="Закрыть список диалогов" onClick={() => setSidebarOpen(false)}>×</button>
         </div>
-        <button className={styles.newChat} onClick={createConversation}>＋ Новый диалог</button>
-        <p className={styles.caption}>ДИАЛОГИ</p>
+        <button className={styles.newChat} onClick={createConversation}><StudioIcon name="plus" /> Новый диалог</button>
+        <p className={styles.caption}>Диалоги</p>
         <nav className={styles.conversations}>
           {conversations.map((item) => <button key={item.id} title={item.title}
             aria-current={item.id === conversation.id ? 'page' : undefined}
             onClick={() => selectConversation(item.id)}>
-            <span>◻</span><span>{item.title}</span>
+            <StudioIcon name="conversation" /><span>{item.title}</span>
           </button>)}
         </nav>
         <p className={styles.sidebarNote}>
@@ -740,7 +741,7 @@ export function App() {
                 <button type="button" onClick={retryHistory}>Повторить</button>
               </div>}
               {conversation.messages.length === 0 && !conversation.loading && <div className={styles.welcome}>
-                <span className={styles.welcomeIcon}>◈</span>
+                <span className={styles.welcomeIcon}><StudioIcon name="studio" /></span>
                 <h1>С чего начнём?</h1>
                 <p>Опишите задачу в чате — маршрутизатор выберет mini-app, а результат вернётся в диалог.</p>
                 <div className={styles.suggestions}>
@@ -793,7 +794,7 @@ export function App() {
                     event.currentTarget.form?.requestSubmit();
                   }
                 }} />
-                <button type="submit" disabled={!draft.trim() || sending || conversation.loading} aria-label="Отправить сообщение">↑</button>
+                <button type="submit" disabled={!draft.trim() || sending || conversation.loading} aria-label="Отправить сообщение"><StudioIcon name="send" /></button>
               </div>
               <small>Enter — отправить · Shift + Enter — новая строка</small>
             </form>
