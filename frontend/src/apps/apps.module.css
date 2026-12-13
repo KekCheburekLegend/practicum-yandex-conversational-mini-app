@@ -1,11 +1,12 @@
-.empty { display: grid; gap: 12px; margin-top: 30px; padding: 24px 20px; border: 1px dashed var(--border); border-radius: 16px; }
+.empty { display: grid; gap: 16px; margin-top: 28px; padding: 28px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .emptyIcon { color: var(--accent); font-size: 32px; line-height: 1; }
-.empty h3 { margin: 0; font-size: 15px; }
+.empty h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.025em; }
 .empty p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .controls button, .handoffBar button { font-size: 12px; }
 .fileField { display: grid; gap: 7px; color: var(--muted); font-size: 11px; }
 .fileField input { max-width: 100%; padding: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.fileField input::file-selector-button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; margin-right: 12px; cursor: pointer; }
 .status { color: var(--muted); font-size: 11px; }
 .error { color: #ef4444; font-size: 12px; line-height: 1.6; }
 .session { display: grid; gap: 14px; margin-top: 24px; }
