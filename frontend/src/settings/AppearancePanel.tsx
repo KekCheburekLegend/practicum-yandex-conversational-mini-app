@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Theme } from './useAppearance';
 import styles from '../App.module.css';
-const colors = [['#8b5cf6', 'Electric Violet'], ['#06b6d4', 'Neon Cyan'], ['#10b981', 'Emerald Mint'],
+const colors = [['#5267df', 'Studio Blue'], ['#8b5cf6', 'Electric Violet'], ['#06b6d4', 'Neon Cyan'], ['#10b981', 'Emerald Mint'],
   ['#f59e0b', 'Amber Gold'], ['#f43f5e', 'Crimson Coral'], ['#64748b', 'Monochrome']];
 export function AppearancePanel({ theme, accent, setTheme, setAccent, onClose }: {
   theme: Theme; accent: string; setTheme: (theme: Theme) => void; setAccent: (color: string) => void; onClose: () => void;
