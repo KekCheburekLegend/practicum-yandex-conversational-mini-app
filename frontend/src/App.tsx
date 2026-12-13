@@ -698,13 +698,8 @@ export function App() {
   return (
     <div className={`${styles.shell} ${light ? styles.light : ''}`}
       style={{ '--accent': accent } as CSSProperties}>
-      <aside className={styles.rail} aria-label="Разделы Studio">
-        <span className={styles.logo} aria-label="Studio"><StudioIcon name="studio" /></span>
-        <button aria-label="Открыть чат" aria-pressed={!settingsOpen} onClick={() => { setSettingsOpen(false); setWorkspaceView('chat'); }}><StudioIcon name="chat" /></button>
-        <button aria-label="Настройки оформления" aria-pressed={settingsOpen} onClick={() => setSettingsOpen(true)}><StudioIcon name="settings" /></button>
-      </aside>
       <aside id="conversations" className={`${styles.sidebar} ${sidebarOpen ? styles.sidebarOpen : ''}`} aria-label="Диалоги">
-        <div className={styles.sidebarHeading}><strong>Studio<span className={styles.brandCaption}>Mini-app workspace</span></strong>
+        <div className={styles.sidebarHeading}><span className={styles.logo}><StudioIcon name="studio" /></span><strong>Studio<span className={styles.brandCaption}>Conversational workspace</span></strong>
           <button className={styles.closeSidebar} aria-label="Закрыть список диалогов" onClick={() => setSidebarOpen(false)}>×</button>
         </div>
         <button className={styles.newChat} onClick={createConversation}><StudioIcon name="plus" /> Новый диалог</button>
@@ -719,9 +714,12 @@ export function App() {
         <p className={styles.sidebarNote}>
           {historyMode === 'remote'
             ? 'История диалогов синхронизирована с сервером.'
-            : 'Бэкенд недоступен — история хранится в памяти вкладки.'}
+            : 'Нет подключения к серверу. Диалоги доступны до закрытия вкладки.'}
         </p>
-        <footer>Conversational<br />Mini-App Studio</footer>
+        <footer>
+          <button type="button" className={styles.settingsLink} aria-label="Настройки оформления" aria-pressed={settingsOpen} onClick={() => { setSettingsOpen(true); setSidebarOpen(false); }}><StudioIcon name="settings" />Настройки оформления</button>
+          <span>Conversational Mini-App Studio</span>
+        </footer>
       </aside>
       <a className={styles.skipLink} href="#workspace-main">К рабочему пространству</a>
       <main id="workspace-main" className={styles.main} tabIndex={-1}>
@@ -738,6 +736,7 @@ export function App() {
           >
             {connection === 'checking' ? 'Подключение…' : connection === 'online' ? 'Онлайн' : connection === 'unauthenticated' ? 'Нужен вход' : 'Офлайн-демо'}
           </span>
+          <button type="button" className={styles.mobileSettings} aria-label="Настройки оформления" onClick={() => setSettingsOpen(true)}><StudioIcon name="settings" /></button>
         </header>
         {connection === 'unauthenticated' ? <AuthPanel onAuthenticated={() => { setConnection('checking'); setAuthAttempt(value => value + 1); }} /> : settingsOpen ? <AppearancePanel theme={theme} accent={accent} setTheme={setTheme} setAccent={setAccent} onClose={() => setSettingsOpen(false)} /> : <div className={`${styles.workspace} ${workspaceView === 'app' ? styles.showApp : styles.showChat}`}>
           <nav className={styles.viewSwitch} aria-label="Вид рабочего пространства">
@@ -753,14 +752,13 @@ export function App() {
                 <button type="button" onClick={retryHistory}>Повторить</button>
               </div>}
               {conversation.messages.length === 0 && !conversation.loading && <div className={styles.welcome}>
-                <span className={styles.welcomeIcon}><StudioIcon name="studio" /></span>
-                <h1>От идеи<br />к результату.</h1>
-                <p>Обсудите задачу, откройте нужный инструмент и верните готовый результат в диалог.</p>
+                <h1>Новый диалог</h1>
+                <p>Что нужно сделать? Напишите запрос или начните с примера.</p>
                 <div className={styles.suggestions}>
                   {miniAppRegistry.map((item) => <button key={item.appId} onClick={() => {
                     setActiveApp(item.appId);
-                    setDraft(`Открыть ${item.name}`);
-                  }}><span className={styles.suggestionIcon}><StudioIcon name={item.appId} /></span><span className={styles.suggestionText}><strong>{item.name}</strong><span>{item.description}</span></span><span aria-hidden="true">↗</span></button>)}
+                    setDraft(item.appId === 'data-explorer' ? 'Покажи продажи и помоги сравнить сценарии' : item.appId === 'project-planner' ? 'Помоги составить план проекта и проверить зависимости' : 'Помоги проверить утверждения и собрать источники');
+                  }}><span className={styles.suggestionIcon}><StudioIcon name={item.appId} /></span><span className={styles.suggestionText}><strong>{item.appId === 'data-explorer' ? 'Разобрать данные' : item.appId === 'project-planner' ? 'Спланировать проект' : 'Проверить исследование'}</strong><span>{item.name}</span></span><span aria-hidden="true">↗</span></button>)}
                 </div>
               </div>}
               <div role="log" aria-label="Сообщения" aria-live="polite" aria-relevant="additions">
@@ -796,10 +794,10 @@ export function App() {
               <div ref={endOfMessages} />
             </div>
             <form className={styles.composer} onSubmit={sendMessage}>
-              <label htmlFor="message">Сообщение для Studio</label>
+              <label className={styles.composerLabel} htmlFor="message">Сообщение для Studio</label>
               <div><textarea id="message" value={draft} name="message" maxLength={4000} rows={2}
                 disabled={sending || conversation.loading}
-                onChange={(event) => setDraft(event.target.value)} placeholder="Опишите задачу…"
+                onChange={(event) => setDraft(event.target.value)} placeholder="Например, сравни продажи за два месяца…"
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
@@ -808,7 +806,7 @@ export function App() {
                 }} />
                 <button type="submit" disabled={!draft.trim() || sending || conversation.loading} aria-label="Отправить сообщение"><StudioIcon name="send" /></button>
               </div>
-              <small>Enter — отправить · Shift + Enter — новая строка</small>
+              <small>Enter — отправить, Shift + Enter — новая строка</small>
             </form>
           </section>
           <section className={styles.appPanel} aria-labelledby="app-title">
