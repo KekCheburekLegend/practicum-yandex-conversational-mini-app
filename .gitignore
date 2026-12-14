@@ -84,7 +84,6 @@ dump.rdb
 appendonly.aof
 
 .env
-.env
 .env.*
 !.env.example
 *.pem

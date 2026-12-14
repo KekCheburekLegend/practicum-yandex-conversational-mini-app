@@ -6,13 +6,14 @@ handoff messages produced by every mini-app, not only by one app module.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import desc, select
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy import desc, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
 from core.security import CurrentUserDep, verify_conversation_access
-from models.tables import AppSession, Conversation, Message, RouteTrace
+from models.tables import AppSession, Conversation, Message, RouteTrace, Dataset
+from services.storage_s3 import S3Dep
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["Runtime"])
 
@@ -118,3 +119,35 @@ async def get_history(
         "messages": messages,
         "sessions": sessions,
     }
+
+@router.delete("/api/v1/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(
+        conversation_id: str,
+        current_user: CurrentUserDep,
+        s3: S3Dep,
+        db: AsyncSession = Depends(get_db),
+):
+    conv = await verify_conversation_access(conversation_id, current_user, db)
+
+    # 1. Собираем s3_key файлов этого диалога до каскадного удаления
+    keys_res = await db.execute(
+        select(Dataset.s3_key).where(
+            Dataset.conversation_id == conv.id,
+            Dataset.s3_key.is_not(None),
+        )
+    )
+    candidate_keys = {row[0] for row in keys_res.all()}
+
+    await db.delete(conv)
+    await db.commit()
+
+    # 2. Удаляем из S3 только те файлы, на которые больше нет ссылок в других диалогах
+    for key in candidate_keys:
+        ref_count = await db.scalar(
+            select(func.count()).select_from(Dataset).where(Dataset.s3_key == key)
+        )
+        if ref_count == 0:
+            await s3.delete_file(key)
+
+    # ИСПРАВЛЕНО: явный Response(204) вместо неявного None.
+    return Response(status_code=204)

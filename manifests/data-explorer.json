@@ -1,0 +1,275 @@
+{
+  "app_id": "data-explorer",
+  "app_version": "1.0.0",
+  "state_schema_version": "1.0",
+  "title": "Data Explorer",
+  "description": "Интерактивная таблица и дашборд для анализа CSV/JSON наборов данных с фильтрацией, группировкой, поиском аномалий и сценариями what-if.",
+  "intents": [
+    "проанализировать таблицу CSV Excel отфильтровать и сгруппировать данные",
+    "построить дашборд с графиками найти аномалии выбросы и null значения",
+    "промоделировать сценарий what-if изменить коэффициенты и маржу в таблице",
+    "filter group dataset dashboard anomalies null values what-if simulation"
+  ],
+  "examples": [
+    "Найди выбросы в таблице",
+    "Построй график по колонкам",
+    "Сгруппируй данные по регионам",
+    "Посчитай what-if если цена вырастет",
+    "Построй дашборд по выгрузке продаж и найди аномалии и пустые значения null",
+    "Сгруппируй таблицу заказов по регионам и отфильтруй дубликаты",
+    "Сделай what-if анализ: что будет с прибылью, если поднять цену на 10 процентов",
+    "Покажи интерактивную таблицу с коэффициентами, чтобы менять параметры вручную",
+    "Отфильтруй записи с пропусками и посчитай среднее значение по категориям",
+    "Сравни метрики выручки и конверсии по месяцам на графике",
+    "Проверь датасет на аномальные скачки и пустые ячейки",
+    "Промоделируй изменение маржи при росте расходов на маркетинг",
+    "Сделай сводную таблицу и визуализируй распределение показателей",
+    "Найди дубликаты и выбросы в загруженном CSV файле",
+    "Посчитай сумму и среднее по каждому менеджеру в таблице",
+    "Открой дашборд для исследования данных и фильтрации строк",
+    "Сравни показатели до и после изменения коэффициента конверсии",
+    "Разбей данные по сегментам и покажи динамику на линейном графике",
+    "Build a dashboard for sales export and detect outliers and missing values",
+    "Filter rows, group by category and simulate margin changes",
+    "Run a what-if simulation on revenue and cost parameters",
+    "Analyze CSV dataset anomalies, null values and summary metrics",
+    "В выгрузке за последний квартал резко просела маржа — найди, в каких категориях проблема",
+    "Сравни средний чек и количество заказов по городам и выведи на столбчатый график",
+    "Проверь таблицу на битые строки, отрицательные цены и пропуски в обязательных полях",
+    "Что произойдёт с итоговой выручкой, если конверсия вырастет на 1.5%, а средний чек снизится на 5%",
+    "Сделай разрез данных по менеджерам и покажи топ-5 по объёму продаж",
+    "Найди аномальные выбросы в расходах на рекламу за последние полгода",
+    "Отфильтруй только активных клиентов и посчитай для них суммарный LTV по сегментам",
+    "Построй визуализацию динамики оттока пользователей по месяцам",
+    "Сведи данные из отчёта по филиалам и посчитай долю каждого региона в общей прибыли",
+    "Промоделируй бюджет: как изменится чистая прибыль при росте ФОТ на 12 процентов",
+    "Покажи распределение оценок студентов по группам и выдели отстающих",
+    "Очисти набор данных от дублирующихся записей и пересчитай итоговые метрики",
+    "Сравни плановые и фактические показатели по колонкам и подсвети отклонения",
+    "Сгруппируй транзакции по типам операций и посчитай среднюю сумму платежа",
+    "Сделай интерактивный расчёт окупаемости при изменении стоимости привлечения клиента"
+  ],
+    "short_triggers": [
+    "найди выбросы",
+    "найди аномалии",
+    "построй график",
+    "построй дашборд",
+    "сгруппируй данные",
+    "отфильтруй таблицу",
+    "what-if анализ",
+    "сводная таблица",
+    "анализ данных",
+    "data explorer",
+    "проверь csv",
+    "посчитай метрики"
+  ],
+  "endpoints": {
+    "base_path": "/api/data-explorer/sessions",
+    "launch": "POST /api/data-explorer/sessions",
+    "get_state": "GET /api/data-explorer/sessions/{session_id}",
+    "apply_action": "POST /api/data-explorer/sessions/{session_id}/actions",
+    "confirm_action": "POST /api/data-explorer/sessions/{session_id}/confirmations/{confirmation_id}",
+    "handoff": "GET /api/data-explorer/sessions/{session_id}/handoff",
+    "audit": "GET /api/data-explorer/sessions/{session_id}/audit",
+    "rollback": "POST /api/data-explorer/sessions/{session_id}/rollback/{version}"
+  },
+  "launch_modes": [
+    {
+      "kind": "fixture",
+      "default": "sales.csv",
+      "allowed": [
+        "sales.csv",
+        "sales.json"
+      ]
+    },
+    {
+      "kind": "structured"
+    }
+  ],
+  "allowed_actions": [
+    {
+      "action": "set_filter",
+      "description": "Применить фильтр к таблице данных по колонке и условию",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "column",
+          "operator",
+          "value"
+        ],
+        "properties": {
+          "action": {
+            "const": "set_filter"
+          },
+          "column": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "neq",
+              "gt",
+              "lt",
+              "contains",
+              "is_null",
+              "not_null"
+            ]
+          },
+          "value": {}
+        }
+      }
+    },
+    {
+      "action": "set_group_by",
+      "description": "Сгруппировать таблицу по колонке и посчитать агрегацию (sum, avg, count)",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "group_column",
+          "metric_column",
+          "agg"
+        ],
+        "properties": {
+          "action": {
+            "const": "set_group_by"
+          },
+          "group_column": {
+            "type": "string"
+          },
+          "metric_column": {
+            "type": "string"
+          },
+          "agg": {
+            "type": "string",
+            "enum": [
+              "sum",
+              "avg",
+              "count",
+              "min",
+              "max"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "action": "set_what_if",
+      "description": "Смоделировать сценарий what-if: изменить числовой коэффициент или параметр без правки исходного файла",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "parameter",
+          "multiplier"
+        ],
+        "properties": {
+          "action": {
+            "const": "set_what_if"
+          },
+          "parameter": {
+            "type": "string"
+          },
+          "multiplier": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "action": "add_chart",
+      "description": "Добавить график на дашборд по выбранным осям",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "chart_type",
+          "x_column",
+          "y_column"
+        ],
+        "properties": {
+          "action": {
+            "const": "add_chart"
+          },
+          "chart_type": {
+            "type": "string",
+            "enum": [
+              "bar",
+              "line",
+              "pie",
+              "scatter"
+            ]
+          },
+          "x_column": {
+            "type": "string"
+          },
+          "y_column": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "action": "delete_rows",
+      "description": "Удалить выбранные строки или дубликаты из рабочего набора данных",
+      "requires_confirmation": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "row_ids"
+        ],
+        "properties": {
+          "action": {
+            "const": "delete_rows"
+          },
+          "row_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "action": "export",
+      "description": "Экспортировать обработанную таблицу или отчёт",
+      "requires_confirmation": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "const": "export"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "json"
+            ],
+            "default": "csv"
+          }
+        }
+      }
+    }
+  ],
+  "ui_primitives": [
+    "table",
+    "chart",
+    "filter",
+    "form",
+    "card",
+    "text"
+  ]
+}

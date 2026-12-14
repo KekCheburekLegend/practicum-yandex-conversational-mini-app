@@ -215,7 +215,7 @@ describe('data explorer', () => {
     await createDataExplorerSessionFromFile(file, 'conv-1');
 
     const { url, init } = lastCall();
-    const parsed = new URL(url);
+    const parsed = new URL(url, 'http://localhost');
     expect(parsed.pathname).toBe('/api/data-explorer/sessions');
     expect(parsed.searchParams.get('conversation_id')).toBe('conv-1');
     expect(init.method).toBe('POST');
@@ -234,7 +234,7 @@ describe('data explorer', () => {
     await createDataExplorerSessionFromFixture('sales.json', 'conv-2');
 
     const { url, init } = lastCall();
-    const parsed = new URL(url);
+    const parsed = new URL(url, 'http://localhost');
     expect(parsed.pathname).toBe('/api/data-explorer/sessions');
     expect(parsed.searchParams.get('fixture')).toBe('sales.json');
     expect(parsed.searchParams.get('conversation_id')).toBe('conv-2');
@@ -248,7 +248,7 @@ describe('data explorer', () => {
     await getDataExplorerSession('sess 1', 3);
 
     const { url } = lastCall();
-    const parsed = new URL(url);
+    const parsed = new URL(url, 'http://localhost');
     expect(parsed.pathname).toBe('/api/data-explorer/sessions/sess%201');
     expect(parsed.searchParams.get('version')).toBe('3');
   });

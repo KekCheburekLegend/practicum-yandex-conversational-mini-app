@@ -11,7 +11,7 @@ python -m alembic -c backend/alembic.ini upgrade head
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-OpenAPI доступна по адресу `http://127.0.0.1:8000/docs`. Все ручки Research Board требуют аутентификации: `POST /api/v1/auth/guest` создаёт гостя, `POST /api/v1/auth/register` и `POST /api/v1/auth/login` — пользователя с паролем. JWT хранится в HttpOnly cookie; для Swagger можно передать его в заголовке `Authorization: Bearer <token>`. Доступ к сессии разрешён только владельцу диалога (или администратору).
+OpenAPI доступна по адресу `http://127.0.0.1:8000/docs`. Все ручки Research Board требуют аутентификации: `POST /api/v1/auth/register` создаёт пользователя с паролем, `POST /api/v1/auth/login` выполняет вход. JWT хранится в HttpOnly cookie; для Swagger можно передать его в заголовке `Authorization: Bearer <token>`. Доступ к сессии разрешён только владельцу диалога (или администратору).
 
 ## Формат доски
 

@@ -17,7 +17,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "data-explorer"
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, register_user):
     if os.getenv("EXPLORER_INTEGRATION_TESTS") != "1":
         pytest.skip("Set EXPLORER_INTEGRATION_TESTS=1 against a disposable migrated PostgreSQL database")
 
@@ -36,7 +36,7 @@ def api(monkeypatch):
 
     monkeypatch.setattr(main, "OnnxE5Router", TestRouter)
     with TestClient(main.app) as client:
-        assert client.post("/api/v1/auth/guest").status_code == 201
+        register_user(client)
         yield client
 
 
@@ -155,7 +155,7 @@ def test_direct_launch_creates_client_generated_conversation(api):
     assert api.get(f"/api/v1/conversations/{conversation_id}/history").status_code == 200
 
 
-def test_concurrent_updates_and_conversation_permissions(api):
+def test_concurrent_updates_and_conversation_permissions(api, register_user):
     assert api.post(SESSIONS, params={"fixture": "sales.csv"}, content=b"unexpected").status_code == 422
     created = api.post(SESSIONS, params={"fixture": "sales.csv"})
     assert created.status_code == 201
@@ -170,7 +170,7 @@ def test_concurrent_updates_and_conversation_permissions(api):
     assert sorted(results) == [200, 409]
     api.cookies.clear()
     assert api.get(url).status_code == 401
-    assert api.post("/api/v1/auth/guest").status_code == 201
+    register_user(api, prefix="other")
     assert api.get(url).status_code == 403
     assert api.put(url, json=update).status_code == 403
     assert api.get(url + "/handoff").status_code == 403

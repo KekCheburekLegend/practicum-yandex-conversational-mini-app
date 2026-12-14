@@ -1,0 +1,300 @@
+{
+  "app_id": "project-planner",
+  "app_version": "1.0.0",
+  "state_schema_version": "1.0",
+  "title": "Project Planner",
+  "description": "Интерактивный таймлайн и граф зависимостей задач; пересчитывает сдвиги сроков, критический путь, дедлайны и конфликты этапов.",
+  "intents": [
+    "построить план проекта таймлайн диаграмму Ганта и зависимости задач",
+    "пересчитать сроки сдвинуть дедлайны и критический путь при задержке",
+    "найти конфликты и пересечения в расписании команды",
+    "project timeline gantt chart critical path shift deadlines dependencies"
+  ],
+  "examples": [
+    "Сдвинь сроки проекта",
+    "Посчитай критический путь",
+    "Составь план работ и дедлайны",
+    "Проверь зависимости между задачами",
+    "Разработчик заболел, пересчитай критический путь и сдвинь дедлайны проекта",
+    "Составь расписание этапов разработки с контролем зависимостей и пересечений",
+    "Если сократить время тестирования на два дня, как это повлияет на дату релиза",
+    "Построй диаграмму Ганта и дорожную карту запуска продукта",
+    "Какие задачи блокируют релиз и лежат на критическом пути",
+    "Перенеси этап дизайна на неделю вперёд и покажи смещение сроков",
+    "Найди накладки и конфликты в календаре задач команды",
+    "Спланируй спринты и этапы запуска MVP с привязкой к датам",
+    "Что будет с финальным дедлайном, если бэкенд задержится на 4 дня",
+    "Выстрой последовательность этапов от прототипа до продакшена",
+    "Покажи таймлайн проекта и узкие места в расписании",
+    "Открой планировщик проекта и расставь сроки по задачам",
+    "Оцени влияние задержки поставщика на общий график работ",
+    "Собери дорожную карту проекта с контрольными точками и зависимостями",
+    "Shift deadlines if someone is late and recalculate the critical path",
+    "Check task dependencies and resolve schedule conflicts",
+    "Build a project timeline and Gantt chart with milestones",
+    "How does a 3-day delay in QA affect the final release deadline",
+    "Дизайнер уходит в отпуск на неделю — покажи, какие этапы из-за этого поедут по срокам",
+    "Мы не успеваем закрыть интеграцию до пятницы, как это сдвинет дату релиза",
+    "Выстрой порядок выполнения работ: что можно делать параллельно, а что строго после тестирования",
+    "Найди узкое горлышко в нашем плане запуска продукта и предложи, как сжать сроки",
+    "Нужно распределить этапы подготовки конференции по неделям с учётом дедлайнов подрядчиков",
+    "Если мы добавим ещё один спринт на рефакторинг, успеем ли мы к сдаче проекта в ноябре",
+    "Покажи все задачи, которые напрямую влияют на финальный срок сдачи объекта",
+    "У нас пересеклись сроки выкатки бэкенда и нагрузочного тестирования — разрули расписание",
+    "Составь пошаговый календарный график запуска нового направления с контрольными вехами",
+    "Пересчитай оставшееся время по проекту с учётом того, что верстка затянулась на 4 дня",
+    "Какие задачи сейчас блокируют работу команды разработки и требуют первоочередного закрытия",
+    "Спланируй дорожную карту релиза на квартал с зависимостями между отделами",
+    "Оцени риски срыва дедлайна при текущей длительности этапов согласования",
+    "Разбей крупную цель на последовательные этапы и задай длительность каждого шага",
+    "Построй график работ так, чтобы уложиться в жёсткий дедлайн к концу месяца"
+  ],
+  "short_triggers": [
+    "сдвинь сроки",
+    "перенеси дедлайн",
+    "критический путь",
+    "план проекта",
+    "диаграмма Ганта",
+    "таймлайн",
+    "зависимости задач",
+    "конфликты в расписании",
+    "дорожная карта",
+    "project planner",
+    "планировщик задач",
+    "сроки релиза",
+    "проверка сроков"
+  ],
+  "endpoints": {
+    "base_path": "/api/project-planner/sessions",
+    "launch": "POST /api/project-planner/sessions",
+    "get_state": "GET /api/project-planner/sessions/{session_id}",
+    "apply_action": "POST /api/project-planner/sessions/{session_id}/actions",
+    "confirm_action": "POST /api/project-planner/sessions/{session_id}/confirmations/{confirmation_id}",
+    "handoff": "GET /api/project-planner/sessions/{session_id}/handoff",
+    "audit": "GET /api/project-planner/sessions/{session_id}/audit",
+    "rollback": "POST /api/project-planner/sessions/{session_id}/rollback/{version}"
+  },
+  "launch_modes": [
+    {
+      "kind": "fixture",
+      "default": "web-release",
+      "allowed": [
+        "web-release",
+        "sprint-clean"
+      ]
+    },
+    {
+      "kind": "structured"
+    }
+  ],
+  "allowed_actions": [
+    {
+      "action": "add_task",
+      "description": "Добавить задачу или этап на таймлайн проекта",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "task"
+        ],
+        "properties": {
+          "action": {
+            "const": "add_task"
+          },
+          "task": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "duration_days"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "assignee": {
+                "type": "string",
+                "default": "Unassigned"
+              },
+              "duration_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "update_task",
+      "description": "Изменить параметры задачи (название, длительность, исполнителя)",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "task"
+        ],
+        "properties": {
+          "action": {
+            "const": "update_task"
+          },
+          "task": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "duration_days"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "assignee": {
+                "type": "string",
+                "default": "Unassigned"
+              },
+              "duration_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "add_dependency",
+      "description": "Связать две задачи зависимостью (предшественник -> зависимая задача)",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "dependency"
+        ],
+        "properties": {
+          "action": {
+            "const": "add_dependency"
+          },
+          "dependency": {
+            "type": "object",
+            "required": [
+              "id",
+              "from_task_id",
+              "to_task_id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "from_task_id": {
+                "type": "string"
+              },
+              "to_task_id": {
+                "type": "string"
+              },
+              "relation": {
+                "type": "string",
+                "enum": [
+                  "finish_to_start",
+                  "start_to_start"
+                ],
+                "default": "finish_to_start"
+              },
+              "lag_days": {
+                "type": "integer",
+                "minimum": -30,
+                "maximum": 90,
+                "default": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "action": "bulk_shift_durations",
+      "description": "Сдвинуть длительность нескольких задач на заданное число дней и пересчитать критический путь и дедлайны",
+      "requires_confirmation": false,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "task_ids",
+          "delta_days"
+        ],
+        "properties": {
+          "action": {
+            "const": "bulk_shift_durations"
+          },
+          "task_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2
+          },
+          "delta_days": {
+            "type": "integer",
+            "minimum": -60,
+            "maximum": 180
+          }
+        }
+      }
+    },
+    {
+      "action": "delete_task",
+      "description": "Удалить задачу из плана проекта",
+      "requires_confirmation": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action",
+          "task_id"
+        ],
+        "properties": {
+          "action": {
+            "const": "delete_task"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "action": "export",
+      "description": "Экспортировать календарный план проекта",
+      "requires_confirmation": true,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "const": "export"
+          }
+        }
+      }
+    }
+  ],
+  "ui_primitives": [
+    "timeline",
+    "card",
+    "text",
+    "filter",
+    "form",
+    "table"
+  ]
+}

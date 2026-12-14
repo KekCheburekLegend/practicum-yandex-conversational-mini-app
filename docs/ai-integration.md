@@ -1,0 +1,198 @@
+# Интеграция с ИИ
+
+> **Дисклеймер.** Платформа не является ChatGPT App и не требует интеграции
+> с ChatGPT, OpenAI или Яндекс Диалогами. Всё описанное ниже — опциональный,
+> заменяемый ИИ-слой. Без ключа и без `AI_ENABLED=true` приложение работает
+> в детерминированном режиме, а mini-app остаются доступны вручную. Проверки
+> в репозитории не обращаются к платным API и не требуют реального ключа.
+
+Модуль добавляет **ИИ-соавтора mini-app** — `POST /api/v1/agents/collaborate`.
+Модель предлагает операции через function/tool calling по манифесту приложения,
+а сервер применяет их через существующие API Research Board, Project Planner
+и Data Explorer. Критические операции по-прежнему проходят confirmation gate.
+Обычный чат как отдельный HTTP-эндпоинт не входит в этот модуль; `AIService`
+используется внутри ИИ-соавтора.
+
+Интеграция не обязательна для базовой работы платформы: без ключа она отключается,
+а приложение продолжает работать через детерминированный router и ручной режим.
+
+ИИ-слой не заменяет Registry и router. Манифесты приложений остаются в
+`backend/registry`, а схемы действий для tool calling строятся из тех же
+Pydantic-моделей, которые валидируют API mini-app (`backend/registry/actions.py`).
+Поэтому модель не может предложить действие, которого нет в контракте
+приложения.
+
+## Настройка
+
+Скопируйте `.env.example` в `.env` и заполните значения.
+
+```dotenv
+AI_ENABLED=true
+OPENAI_API_KEY=sk-...
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_MODEL=gpt-4o-mini
+OPENAI_TEMPERATURE=0.2
+OPENAI_MAX_TOKENS=1200
+OPENAI_TIMEOUT_SECONDS=30
+OPENAI_MAX_RETRIES=2
+AI_MAX_HISTORY_MESSAGES=20
+```
+
+Для локального OpenAI-совместимого сервера ключ можно не задавать:
+
+```dotenv
+AI_ENABLED=true
+OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+OPENAI_MODEL=llama3.1
+```
+
+Для официального OpenAI API `OPENAI_API_KEY` обязателен. Ключ не попадает
+в ответы, UI-схемы и журналы.
+
+### Z.ai и GLM-4.7-Flash
+
+Z.ai предоставляет OpenAI-совместимый API, поэтому официальный SDK работает
+без изменений кода — достаточно поменять `base_url`, ключ и модель:
+
+```dotenv
+AI_ENABLED=true
+OPENAI_API_KEY=<ключ Z.ai>
+OPENAI_BASE_URL=https://api.z.ai/api/paas/v4
+OPENAI_MODEL=glm-4.7-flash
+AI_EXTRA_BODY={"thinking": {"type": "disabled"}}
+```
+
+Важно: `base_url` — именно `https://api.z.ai/api/paas/v4`, а не `https://z.ai`.
+Для ИИ-соавтора через `AGENT_PROVIDER=api` задайте те же значения:
+
+```dotenv
+AGENT_API_BASE_URL=https://api.z.ai/api/paas/v4
+AGENT_API_MODEL=glm-4.7-flash
+AGENT_API_EXTRA_BODY={"thinking": {"type": "disabled"}}
+```
+
+`glm-4.7-flash` — reasoning-модель: без отключения thinking она может потратить
+весь лимит `OPENAI_MAX_TOKENS` на размышления и вернуть пустой `content`.
+`AI_EXTRA_BODY` передаётся в каждый запрос и отключает этот режим. Если нужен
+thinking, уберите `AI_EXTRA_BODY` и увеличьте `OPENAI_MAX_TOKENS`.
+
+Проверка обычного ответа, tool calling и SSE-стрима:
+
+```powershell
+$env:PYTHONUTF8 = "1"
+@'
+import asyncio, os
+from dotenv import load_dotenv
+from openai import AsyncOpenAI
+
+load_dotenv(".env")
+client = AsyncOpenAI(
+    api_key=os.environ["OPENAI_API_KEY"],
+    base_url="https://api.z.ai/api/paas/v4",
+)
+
+async def main():
+    completion = await client.chat.completions.create(
+        model="glm-4.7-flash",
+        messages=[{"role": "user", "content": "Reply with one word: works?"}],
+        max_tokens=256,
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+    print(completion.choices[0].message.content)
+    await client.close()
+
+asyncio.run(main())
+'@ | .\.venv\Scripts\python.exe -
+```
+
+При нагрузке бесплатный `glm-4.7-flash` может вернуть `429` с кодом `1305`
+(«service may be temporarily overloaded»). `OPENAI_MAX_RETRIES` включает
+повторы на стороне SDK; для ручной проверки просто повторите запрос позже.
+
+## ИИ-соавтор mini-app
+
+Включение:
+
+```dotenv
+ENABLE_AGENT_COLLABORATION=true
+AGENT_PROVIDER=openai   # официальный OpenAI SDK
+```
+
+Доступные значения `AGENT_PROVIDER`:
+
+| Значение | Транспорт | Когда использовать |
+| --- | --- | --- |
+| `openai` / `openai-sdk` | OpenAI SDK | Официальный OpenAI API и совместимые модели. |
+| `api` | `httpx` | Любой OpenAI-совместимый HTTP API, включая YandexGPT/Ollama/OpenRouter. |
+| `webhook` | `httpx` | Внешний агент, реализующий `POST /collaborate`. |
+| `none` | — | Агент отключён, mini-app работают вручную. |
+
+Пример вызова:
+
+```http
+POST /api/v1/agents/collaborate
+Authorization: Bearer <JWT>
+Content-Type: application/json
+
+{
+  "app_id": "research-board",
+  "session_id": "…",
+  "expected_version": 3,
+  "user_instruction": "Добавь утверждение, что выборка мала, и отметь его как спорное",
+  "auto_apply_safe": true
+}
+```
+
+Ответ содержит:
+
+- `applied_operations` — безопасные операции, уже применённые к состоянию;
+- `pending_confirmations` — критические операции, ожидающие пользователя;
+- `rejected_operations` — операции, отклонённые API приложения;
+- `proposed_operations` — все предложения модели;
+- `warnings` — проблемы разбора tool calls;
+- `state_version` — актуальная версия после применения.
+
+Инструменты строятся из `backend/registry/actions.py`: имена действий берутся
+из Registry, а JSON Schema аргументов — из тех же Pydantic-моделей, что
+валидируют API mini-app. `const` в JSON Schema заменяется на `enum`, чтобы
+схема принималась разными OpenAI-совместимыми провайдерами. Имена инструментов
+проверяются по манифесту, поэтому модель не может вызвать действие, которого
+нет в приложении.
+
+### Особенности Data Explorer
+
+Data Explorer применяет безопасные изменения конфигурации через
+`PUT /api/data-explorer/sessions/{session_id}`, а критические действия —
+через `POST /actions`. Сервер сам переводит операции `set_filter`, `set_group_by`
+и `set_what_if` в актуальную конфигурацию. Поддерживаются только операторы
+фильтра `eq`, `contains`, `gte`, `lte`; остальные возвращаются в
+`rejected_operations` с пояснением. Действия `add_chart` и `delete_rows` в API
+Data Explorer не входят, поэтому они вообще не предлагаются модели как
+инструменты.
+
+Если провайдер вернул невалидный JSON аргументов инструмента, такая операция
+не применяется, а причина попадает в `warnings`.
+
+## Безопасность и ограничения
+
+- Ключи читаются только из переменных окружения и не сохраняются в БД.
+- Пользовательские инструкции и состояние сессии отправляются провайдеру;
+  не передавайте в них секреты и конфиденциальные документы.
+- Ответ модели не исполняется как код. UI по-прежнему строится только из
+  allowlist-примитивов и валидируется Pydantic/JSON Schema.
+- Критические операции (удаление, массовое изменение, экспорт) не применяются
+  автоматически: сервер возвращает `pending_confirmations`.
+- При ошибке провайдера обычный чат возвращает `502`/`504`, а SSE-стрим —
+  событие `error`; mini-app остаются доступны в ручном режиме.
+- `OPENAI_BASE_URL` должен указывать на доверенный endpoint. Не подставляйте
+  URL из пользовательского ввода.
+
+## Проверка
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q tests/test_ai_integration.py
+```
+
+Тесты используют fake-клиент OpenAI SDK и `httpx.MockTransport`, поэтому не
+обращаются к внешней сети и не требуют реального ключа.

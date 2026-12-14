@@ -30,7 +30,7 @@ import type {
   User,
 } from './types';
 
-const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000';
+const DEFAULT_API_BASE_URL = '';
 
 /** Configure with VITE_API_BASE_URL at build/dev-server start. */
 export const API_BASE_URL = (
@@ -153,6 +153,14 @@ export async function guestLogin(): Promise<User> {
 
 export function me(): Promise<User> {
   return request<User>('/api/v1/auth/me');
+}
+
+export async function login(username: string, password: string): Promise<User> {
+  return (await request<AuthResponse>('/api/v1/auth/login', { method: 'POST', body: { username, password } })).user;
+}
+
+export async function register(username: string, display_name: string, password: string): Promise<User> {
+  return (await request<AuthResponse>('/api/v1/auth/register', { method: 'POST', body: { username, display_name, password } })).user;
 }
 
 /* -------------------------------------------------------------------------- */

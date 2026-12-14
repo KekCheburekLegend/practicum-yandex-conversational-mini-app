@@ -20,7 +20,8 @@ from typing import Any
 from .protocol import RouterProtocol
 from .rule_based import RuleBasedRouter
 
-REQUIRED_ARTIFACTS = ("model_int8.onnx", "router_meta.json", "tokenizer.json")
+REQUIRED_ARTIFACTS = ("e5_int8.onnx", "tokenizer.json")
+MODEL_ARTIFACTS = ("e5_int8.onnx", "model_int8.onnx")
 DEFAULT_HF_REPO = "KekCheburekLegend/practicum-yandex-conversational-mini-app"
 DEFAULT_ARTIFACT_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "e5_small_onnx_int8"
 VALID_BACKENDS = ("auto", "onnx", "rule")
@@ -56,7 +57,18 @@ def _margin() -> float:
 
 
 def _missing_artifacts(base: Path) -> list[str]:
-    return [name for name in REQUIRED_ARTIFACTS if next(base.rglob(name), None) is None]
+    # The RAG router loads an e5 int8 model; older deployments used the
+    # ``model_int8.onnx`` name, so accept either spelling.  ``router_meta.json``
+    # belonged to the previous router implementation and is no longer required.
+    checks = (
+        (MODEL_ARTIFACTS, "e5_int8.onnx (или model_int8.onnx)"),
+        (("tokenizer.json",), "tokenizer.json"),
+    )
+    return [
+        label
+        for names, label in checks
+        if not any(next(base.rglob(name), None) for name in names)
+    ]
 
 
 def _real_onnx_cls() -> type | None:
@@ -156,7 +168,7 @@ def build_router(
         missing_names = ", ".join(missing)
         raise RouterUnavailableError(
             f"ONNX router artifacts are missing in '{artifact_dir}': {missing_names}. "
-            "Put model_int8.onnx, router_meta.json and tokenizer.json into "
+            "Put e5_int8.onnx (or model_int8.onnx) and tokenizer.json into "
             "ONNX_ARTIFACT_DIR, or set ROUTER_ALLOW_DOWNLOAD=1 to download them "
             "from Hugging Face, or set ROUTER_BACKEND=rule."
         )
