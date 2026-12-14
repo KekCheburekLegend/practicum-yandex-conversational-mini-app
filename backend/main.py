@@ -36,7 +36,7 @@ from router.neural import OnnxE5Router, RouterDep
 from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
 from services.agent_hub import OptionalAgentHub
-from services.ai_client import AIService
+from services.ai_client import AIError, AIService, AIServiceDep
 
 
 @asynccontextmanager
@@ -97,6 +97,147 @@ class ChatRouteRequest(BaseModel):
     manual_app_id: str | None = None
 
 
+APP_TITLES = {
+    "data-explorer": "Data Explorer",
+    "research-board": "Research Board",
+    "project-planner": "Project Planner",
+}
+
+CHAT_FALLBACK = (
+    "Я — Studio, точка входа в Research Board, Project Planner и Data Explorer. "
+    "Для этого запроса mini-app не нужен: опишите задачу иначе или выберите приложение."
+)
+
+
+def route_content(outcome) -> str:
+    """Human-readable text stored next to a route trace."""
+    if outcome.status == "matched" and outcome.app_id:
+        title = APP_TITLES.get(outcome.app_id, outcome.app_id)
+        return f"Маршрут определён: {title}."
+    if outcome.status == "chat":
+        return CHAT_FALLBACK
+    return "Не удалось уверенно выбрать приложение. Уточните вариант вручную:"
+
+
+def apply_trace(trace: RouteTrace, outcome, latency_ms: float) -> None:
+    trace.model_version = outcome.model_version
+    trace.status = outcome.status
+    trace.selected_app = outcome.app_id
+    trace.candidates = outcome.candidates
+    trace.confidence = outcome.confidence
+    trace.scores = outcome.scores
+    trace.reason = outcome.reason
+    trace.latency_ms = latency_ms
+
+
+async def find_reroute_turn(
+        db: AsyncSession,
+        conversation_id: str,
+        query: str,
+) -> tuple[Message, Message, RouteTrace] | None:
+    """Find the unresolved turn a manual selection belongs to.
+
+    Re-routing must update the original user/studio pair instead of inserting a
+    second copy of the same query into the history.  The trace may sit on the
+    studio message (new rows) or on the user message (legacy rows).
+    """
+    user_res = await db.execute(
+        select(Message)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.role == "user",
+            Message.content == query,
+        )
+        .order_by(Message.id.desc())
+        .limit(1)
+    )
+    user_msg = user_res.scalar_one_or_none()
+    if user_msg is None:
+        return None
+
+    # Only messages inside this turn may be reused.  Without the upper bound a
+    # later ``chat`` turn would be "resolved" by an old manual selection.
+    next_user_res = await db.execute(
+        select(Message.id)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.role == "user",
+            Message.id > user_msg.id,
+        )
+        .order_by(Message.id.asc())
+        .limit(1)
+    )
+    next_user_id = next_user_res.scalar_one_or_none()
+
+    conditions = [
+        Message.conversation_id == conversation_id,
+        Message.id >= user_msg.id,
+        RouteTrace.status.in_(("manual_selection", "chat")),
+    ]
+    if next_user_id is not None:
+        conditions.append(Message.id < next_user_id)
+
+    trace_res = await db.execute(
+        select(RouteTrace, Message)
+        .join(Message, RouteTrace.message_id == Message.id)
+        .where(*conditions)
+        .order_by(RouteTrace.id.desc())
+        .limit(1)
+    )
+    row = trace_res.first()
+    if row is None:
+        return None
+    trace, message = row
+    return user_msg, message, trace
+
+
+async def recent_chat_history(
+        db: AsyncSession,
+        conversation_id: str,
+        limit: int,
+) -> list[dict[str, str]]:
+    if limit <= 0:
+        return []
+    history_res = await db.execute(
+        select(Message)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.role.in_(("user", "studio")),
+        )
+        .order_by(Message.id.desc())
+        .limit(limit)
+    )
+    rows = list(reversed(history_res.scalars().all()))
+    return [
+        {
+            "role": "user" if item.role == "user" else "assistant",
+            "content": item.content,
+        }
+        for item in rows
+        if item.content
+    ]
+
+
+async def general_chat_answer(
+        ai_service: AIService,
+        query: str,
+        history: list[dict[str, str]],
+) -> str:
+    """Answer a regular chat turn, falling back to deterministic text."""
+    if ai_service is None or not ai_service.enabled:
+        return CHAT_FALLBACK
+
+    messages = [{"role": "system", "content": ai_service.config.system_prompt}]
+    messages.extend(history)
+    messages.append({"role": "user", "content": query})
+    try:
+        completion = await ai_service.complete(messages, tool_choice=None)
+    except AIError:
+        return CHAT_FALLBACK
+    text = (completion.content or "").strip()
+    return text or CHAT_FALLBACK
+
+
 @app.get("/health")
 async def healthcheck(request: Request):
     router = getattr(request.app.state, "router", None)
@@ -111,6 +252,7 @@ async def route_chat_message(
         payload: ChatRouteRequest,
         router: RouterDep,
         current_user: CurrentUserDep,
+        ai_service: AIServiceDep,
 ):
     launch_endpoints = {
         "data-explorer": "/api/data-explorer/sessions",
@@ -132,9 +274,13 @@ async def route_chat_message(
     if payload.manual_app_id:
         outcome.status = "matched"
         outcome.app_id = payload.manual_app_id
+        outcome.candidates = [payload.manual_app_id]
+        outcome.confidence = 1.0
+        outcome.scores = {payload.manual_app_id: 1.0}
         outcome.reason = "manual_user_selection"
+        outcome.model_version = "manual-user-override"
 
-    # 2. Короткая транзакция в приоритетном пуле БД для записи сообщения и трассировки Inspect
+    # 2. Одна короткая транзакция на пару «user + studio» и трассировку Inspect.
     async with AsyncSessionLocal() as db:
         if payload.conversation_id:
             conv = await verify_conversation_access(payload.conversation_id, current_user, db)
@@ -154,46 +300,104 @@ async def route_chat_message(
             if d_res.scalar_one_or_none():
                 valid_dataset_id = payload.dataset_id
 
-        msg = Message(
-            conversation_id=conv.id,
-            role="user",
-            content=payload.query,
-            dataset_id=valid_dataset_id,
+        history = (
+            await recent_chat_history(db, conv.id, ai_service.config.max_history_messages)
+            if outcome.status == "chat"
+            else []
         )
-        db.add(msg)
-        await db.flush()
 
-        trace = RouteTrace(
-            message_id=msg.id,
-            model_version=outcome.model_version,
-            status=outcome.status,
-            selected_app=outcome.app_id,
-            candidates=outcome.candidates,
-            confidence=outcome.confidence,
-            scores=outcome.scores,
-            reason=outcome.reason,
-            latency_ms=latency_ms,
+        reuse = (
+            await find_reroute_turn(db, conv.id, payload.query)
+            if payload.manual_app_id
+            else None
         )
-        db.add(trace)
+
+        if reuse is not None:
+            user_msg, assistant, trace = reuse
+            if assistant.role == "user":
+                # Legacy row: the trace used to live on the user message.
+                legacy_user = assistant
+                assistant = Message(
+                    conversation_id=conv.id,
+                    role="studio",
+                    content=route_content(outcome),
+                )
+                db.add(assistant)
+                await db.flush()
+                trace.message_id = assistant.id
+                user_msg = legacy_user
+            assistant.content = route_content(outcome)
+            apply_trace(trace, outcome, latency_ms)
+        else:
+            user_msg = Message(
+                conversation_id=conv.id,
+                role="user",
+                content=payload.query,
+                dataset_id=valid_dataset_id,
+            )
+            db.add(user_msg)
+            await db.flush()
+
+            assistant = Message(
+                conversation_id=conv.id,
+                role="studio",
+                content=route_content(outcome),
+            )
+            db.add(assistant)
+            await db.flush()
+
+            trace = RouteTrace(
+                message_id=assistant.id,
+                model_version=outcome.model_version,
+                status=outcome.status,
+                selected_app=outcome.app_id,
+                candidates=outcome.candidates,
+                confidence=outcome.confidence,
+                scores=outcome.scores,
+                reason=outcome.reason,
+                latency_ms=latency_ms,
+            )
+            db.add(trace)
+
         await db.commit()
         await db.refresh(trace)
+        await db.refresh(assistant)
+        await db.refresh(user_msg)
 
-        return {
-            "conversation_id": conv.id,
-            "message_id": msg.id,
-            "route_trace_id": trace.id,
-            "status": outcome.status,
-            "app_id": outcome.app_id,
-            "candidates": outcome.candidates,
-            "launch_endpoint": launch_endpoints.get(outcome.app_id) if outcome.app_id else None,
-            "inspect": {
-                "model": outcome.model_version,
-                "confidence": outcome.confidence,
-                "scores": outcome.scores,
-                "reason": outcome.reason,
-                "latency_ms": latency_ms,
-            },
-        }
+        conversation_id = conv.id
+        user_message_id = user_msg.id
+        assistant_message_id = assistant.id
+        trace_id = trace.id
+        initial_content = assistant.content
+
+    answer = initial_content if outcome.status == "chat" else None
+    if outcome.status == "chat":
+        answer = await general_chat_answer(ai_service, payload.query, history)
+        if answer != initial_content:
+            async with AsyncSessionLocal() as db:
+                message = await db.get(Message, assistant_message_id)
+                if message is not None:
+                    message.content = answer
+                    await db.commit()
+
+    return {
+        "conversation_id": conversation_id,
+        "message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "route_trace_id": trace_id,
+        "status": outcome.status,
+        "app_id": outcome.app_id,
+        "candidates": outcome.candidates,
+        "launch_endpoint": launch_endpoints.get(outcome.app_id) if outcome.app_id else None,
+        "answer": answer,
+        "inspect": {
+            "model": outcome.model_version,
+            "confidence": outcome.confidence,
+            "scores": outcome.scores,
+            "reason": outcome.reason,
+            "latency_ms": latency_ms,
+        },
+    }
 
 
 @app.get("/api/v1/inspect/{route_trace_id}")

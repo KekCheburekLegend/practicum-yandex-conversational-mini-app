@@ -107,7 +107,10 @@ def test_handoff_persists_message_and_is_idempotent(api):
 
     history = api.get(f"/api/v1/conversations/{conversation_id}/history")
     assert history.status_code == 200, history.text
-    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    studio_messages = [
+        item for item in history.json()["messages"]
+        if item["role"] == "studio" and item["handoff_payload"] is not None
+    ]
     assert len(studio_messages) == 1
     assert studio_messages[0]["app_session_id"] == session_id
     assert studio_messages[0]["state_version"] == 2
@@ -143,7 +146,10 @@ def test_planner_handoff_persists_domain_result(api):
 
     history = api.get(f"/api/v1/conversations/{conversation_id}/history")
     assert history.status_code == 200, history.text
-    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    studio_messages = [
+        item for item in history.json()["messages"]
+        if item["role"] == "studio" and item["handoff_payload"] is not None
+    ]
     assert len(studio_messages) == 1
     assert studio_messages[0]["handoff_payload"]["app_id"] == "project-planner"
 
@@ -177,7 +183,10 @@ def test_research_board_handoff_persists_domain_result(api):
 
     history = api.get(f"/api/v1/conversations/{conversation_id}/history")
     assert history.status_code == 200, history.text
-    studio_messages = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    studio_messages = [
+        item for item in history.json()["messages"]
+        if item["role"] == "studio" and item["handoff_payload"] is not None
+    ]
     assert len(studio_messages) == 1
     assert studio_messages[0]["handoff_payload"]["app_id"] == "research-board"
 

@@ -401,26 +401,29 @@ class RuleBasedRouter:
         self.unknown_weight = unknown_weight
         self.rules = rules
 
-    def _raw_scores(self, query: str) -> dict[str, float]:
+    def _raw_scores(self, query: str) -> tuple[dict[str, float], int]:
         text = " ".join(query.casefold().split())
         raw = {app_id: 0.0 for app_id in APP_IDS}
+        matched_rules = 0
 
         for rule in self.rules:
             if any(pattern.search(text) for pattern in rule.patterns):
                 raw[rule.app_id] += rule.weight
+                matched_rules += 1
 
         raw[UNKNOWN] = self.unknown_weight
-        return raw
+        return raw, matched_rules
 
-    def _scores(self, query: str) -> dict[str, float]:
-        raw = self._raw_scores(query)
+    def _scores(self, query: str) -> tuple[dict[str, float], int]:
+        raw, matched_rules = self._raw_scores(query)
         offset = max(raw.values())
         weights = {label: math.exp(value - offset) for label, value in raw.items()}
         total = sum(weights.values())
-        return {label: weight / total for label, weight in weights.items()}
+        scores = {label: weight / total for label, weight in weights.items()}
+        return scores, matched_rules
 
     def route(self, query: str, has_dataset: bool = False) -> RouteOutcome:
-        scores = self._scores(query)
+        scores, matched_rules = self._scores(query)
 
         boosted = False
         if has_dataset and DATA_EXPLORER in scores:
@@ -435,6 +438,20 @@ class RuleBasedRouter:
         second_app, second_score = ranked[1]
         unknown_score = scores.get(UNKNOWN, 0.0)
         rounded = {label: round(value, 4) for label, value in scores.items()}
+
+        # A message that matched no intent at all is a normal conversational
+        # turn, not an ambiguous mini-app request.  Return it to the chat shell
+        # instead of forcing the user to choose an unrelated app.
+        if matched_rules == 0 and not (has_dataset and boosted):
+            return RouteOutcome(
+                status="chat",
+                app_id=None,
+                candidates=[],
+                confidence=round(top_score, 4),
+                scores=rounded,
+                reason="no_intent_evidence",
+                model_version=self.model_version,
+            )
 
         if unknown_score >= self.threshold or top_score < self.threshold:
             return RouteOutcome(

@@ -15,6 +15,7 @@ import { AppearancePanel } from './settings/AppearancePanel';
 import { useAppearance } from './settings/useAppearance';
 import {
   getConversationHistory,
+  getInspect,
   me,
   ApiError,
   deleteConversation,
@@ -37,7 +38,8 @@ import type {
   User,
 } from './api/types';
 import { AiCompanion } from './apps/AiCompanion';
-import { getMiniApp, isAppId, miniAppRegistry } from './apps/registry';import { fetchMiniAppSession } from './apps/sessions';
+import { getMiniApp, isAppId, miniAppRegistry } from './apps/registry';
+import { fetchMiniAppSession } from './apps/sessions';
 import {
   describeError,
   type MiniAppCommand,
@@ -210,7 +212,9 @@ function routeFromHistory(inspect: ConversationHistoryInspect): RouteInfo {
   return {
     status: inspect.status ?? 'unknown',
     appId: isAppId(inspect.selected_app) ? inspect.selected_app : null,
-    candidates: [],
+    candidates: Array.isArray(inspect.candidates)
+      ? inspect.candidates.filter(isAppId)
+      : [],
     confidence: inspect.confidence,
     latencyMs: inspect.latency_ms,
     reason: inspect.reason,
@@ -226,6 +230,10 @@ function routeMessageView(response: RouteResponse, query: string, id: string): C
     content = `Маршрут определён: ${app.name}.`;
   } else if (response.status === 'manual_selection') {
     content = 'Не удалось уверенно выбрать приложение. Уточните вариант вручную:';
+  } else if (response.status === 'chat') {
+    content = typeof response.answer === 'string' && response.answer.trim()
+      ? response.answer
+      : 'Опишите задачу для Research Board, Project Planner или Data Explorer.';
   }
   return {
     id,
@@ -250,6 +258,7 @@ function historyMessageToView(message: ChatMessage, index: number): ChatMessageV
     appId,
     sessionId: message.app_session_id ?? undefined,
     stateVersion: typeof message.state_version === 'number' ? message.state_version : undefined,
+    query: message.source_query ?? undefined,
     route,
     handoff: message.handoff_payload ?? undefined,
   };
@@ -328,6 +337,7 @@ function upsertSession(
 function routeStatusLabel(status: string): string {
   if (status === 'matched') return 'matched';
   if (status === 'manual_selection') return 'manual_selection';
+  if (status === 'chat') return 'chat';
   if (status === 'pending') return 'pending';
   return status;
 }
@@ -394,6 +404,37 @@ function RouteMeta({ route }: { route: RouteInfo }) {
   );
 }
 
+/** Loads the server-side route trace so Inspect shows scores and arguments. */
+function TraceDetails({ traceId }: { traceId?: number | null }) {
+  const [state, setState] = useState<{ loading: boolean; error: string | null; data: unknown }>({
+    loading: false,
+    error: null,
+    data: null,
+  });
+
+  useEffect(() => {
+    if (traceId == null) return;
+    let active = true;
+    setState({ loading: true, error: null, data: null });
+    getInspect(traceId)
+      .then((data) => {
+        if (active) setState({ loading: false, error: null, data });
+      })
+      .catch((failure) => {
+        if (active) setState({ loading: false, error: describeError(failure), data: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [traceId]);
+
+  if (traceId == null) return <p className={styles.inspectMuted}>Trace ещё не создан.</p>;
+  if (state.loading) return <p className={styles.inspectMuted}>Загружаю trace…</p>;
+  if (state.error) return <p className={styles.inspectErrors}>{state.error}</p>;
+  if (state.data == null) return <p className={styles.inspectMuted}>Нет данных trace.</p>;
+  return <JsonTree value={state.data} name="route_trace" />;
+}
+
 function InspectorDrawer({
   open,
   route,
@@ -453,6 +494,11 @@ function InspectorDrawer({
             <div><dt>Trace</dt><dd>{route?.traceId != null ? `#${route.traceId}` : '—'}</dd></div>
             <div><dt>Соединение</dt><dd>{connection}</dd></div>
           </dl>
+        </section>
+
+        <section className={styles.inspectSection}>
+          <h3>Route trace</h3>
+          <TraceDetails traceId={route?.traceId} />
         </section>
 
         <section className={styles.inspectSection}>
@@ -1008,8 +1054,7 @@ export function App() {
       const fallback: ChatMessageView = {
         id: pendingId,
         role: 'studio',
-        content: `Не удалось получить маршрут: ${describeError(error)}. Продолжаю локальную демонстрацию — откройте ${getMiniApp(activeApp)?.name ?? activeApp}.`,
-        appId: activeApp,
+        content: `Не удалось получить маршрут: ${describeError(error)}. Проверьте соединение и повторите запрос.`,
       };
       setConversations((items) => items.map((item) => item.id === conversationId
         ? {

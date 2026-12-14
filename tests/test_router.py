@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -142,6 +144,14 @@ AMBIGUOUS_QUERIES = [
 
 APP_IDS = (DATA_EXPLORER, PROJECT_PLANNER, RESEARCH_BOARD)
 
+ROUTING_CASES = Path(__file__).resolve().parents[1] / "evaluator" / "routing_cases.json"
+
+
+def test_evaluator_cases_stay_in_sync_with_the_control_set():
+    data = json.loads(ROUTING_CASES.read_text(encoding="utf-8"))
+    assert [(case["query"], case["expected"]) for case in data["decisive"]] == CONTROL_SET
+    assert [case["query"] for case in data["safety"]] == AMBIGUOUS_QUERIES
+
 
 def test_control_set_is_large_and_balanced():
     counts = Counter(app_id for _, app_id in CONTROL_SET)
@@ -180,12 +190,31 @@ def test_matched_outcome_contract():
 @pytest.mark.parametrize("query", AMBIGUOUS_QUERIES)
 def test_unknown_and_ambiguous_queries_are_safe(query):
     outcome = RuleBasedRouter().route(query)
+    assert outcome.status in {"manual_selection", "chat"}
+    assert outcome.app_id is None
+    if outcome.status == "manual_selection":
+        assert len(outcome.candidates) == 2
+        assert len(set(outcome.candidates)) == 2
+        assert set(outcome.candidates) <= set(APP_IDS)
+    else:
+        assert outcome.candidates == []
+        assert outcome.reason == "no_intent_evidence"
+    assert outcome.model_version == "rule-based-v1"
+
+
+def test_off_topic_query_is_a_chat_turn_not_an_app_launch():
+    outcome = RuleBasedRouter().route("Привет! Расскажи анекдот.")
+    assert outcome.status == "chat"
+    assert outcome.app_id is None
+    assert outcome.candidates == []
+    assert outcome.reason == "no_intent_evidence"
+
+
+def test_keyword_conflict_between_apps_stays_manual_selection():
+    outcome = RuleBasedRouter().route("Сравни данные и источники.")
     assert outcome.status == "manual_selection"
     assert outcome.app_id is None
-    assert len(outcome.candidates) == 2
-    assert len(set(outcome.candidates)) == 2
     assert set(outcome.candidates) <= set(APP_IDS)
-    assert outcome.model_version == "rule-based-v1"
 
 
 def test_dataset_hint_boosts_data_explorer():

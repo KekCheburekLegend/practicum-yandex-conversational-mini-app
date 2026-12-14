@@ -16,13 +16,18 @@ from typing import Protocol, runtime_checkable
 class RouteOutcome:
     """Result of a routing decision.
 
-    ``status`` is either ``"matched"`` (``app_id`` is set) or
-    ``"manual_selection"`` (``app_id`` is ``None`` and ``candidates`` contains
-    the two apps offered to the user).  ``scores`` always includes the
-    ``"unknown"`` label so callers can inspect how much evidence was missing.
+    ``status`` is one of:
+
+    * ``"matched"`` — ``app_id`` is set and ``candidates == [app_id]``;
+    * ``"manual_selection"`` — ``app_id`` is ``None`` and ``candidates``
+      contains the two apps offered to the user;
+    * ``"chat"`` — no mini-app is needed; the chat shell answers with text.
+
+    ``scores`` always includes the ``"unknown"`` label so callers can inspect
+    how much evidence was missing.
     """
 
-    status: str  # "matched" | "manual_selection"
+    status: str  # "matched" | "manual_selection" | "chat"
     app_id: str | None
     candidates: list[str]
     confidence: float
