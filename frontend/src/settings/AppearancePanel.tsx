@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { Theme } from './useAppearance';
 import styles from '../App.module.css';
-const colors = [['#8b5cf6', 'Electric Violet'], ['#06b6d4', 'Neon Cyan'], ['#10b981', 'Emerald Mint'],
+const colors = [['#4b596e', 'Graphite'], ['#5267df', 'Studio Blue'], ['#8b5cf6', 'Electric Violet'], ['#06b6d4', 'Neon Cyan'], ['#10b981', 'Emerald Mint'],
   ['#f59e0b', 'Amber Gold'], ['#f43f5e', 'Crimson Coral'], ['#64748b', 'Monochrome']];
-export function AppearancePanel({ theme, accent, setTheme, setAccent, onClose }: {
-  theme: Theme; accent: string; setTheme: (theme: Theme) => void; setAccent: (color: string) => void; onClose: () => void;
+export function AppearancePanel({ theme, accent, setTheme, setAccent, onReplayTour, onClose }: {
+  theme: Theme; accent: string; setTheme: (theme: Theme) => void; setAccent: (color: string) => void;
+  onReplayTour: () => void; onClose: () => void;
 }) {
   const [custom, setCustom] = useState(accent);
   const [error, setError] = useState('');
@@ -31,6 +32,9 @@ export function AppearancePanel({ theme, accent, setTheme, setAccent, onClose }:
       </div>{error && <p role="alert">{error}</p>}
     </form>
     <p role="status">Выбранные настройки сохраняются в этом браузере.</p>
-    <button onClick={onClose}>Вернуться в чат</button>
+    <div className={styles.settingsActions}>
+      <button type="button" onClick={onReplayTour}>Пройти вводный тур снова</button>
+      <button onClick={onClose}>Вернуться в чат</button>
+    </div>
   </section>;
 }

@@ -39,9 +39,9 @@ REQUIRED_ARTIFACTS = ("model_int8.onnx", "router_meta.json", "tokenizer.json")
 
 @dataclass
 class RouteOutcome:
-    status: str  # "matched" | "unmatched"
+    status: str  # "matched" | "manual_selection" | "chat"
     app_id: str | None
-    candidates: list[dict[str, Any]]
+    candidates: list[str]
     confidence: float
     scores: dict[str, float]
     reason: str
@@ -264,13 +264,12 @@ class AttentionRagEngine:
         ]
 
     def select_manual(self, app_id: str) -> RouteOutcome:
-        candidates = self.get_candidates()
         if app_id == "none":
             return RouteOutcome(
                 model_version="manual-user-override",
-                status="unmatched",
+                status="chat",
                 app_id=None,
-                candidates=candidates,
+                candidates=[],
                 confidence=1.0,
                 scores={"none": 1.0},
                 reason="manual_chat_selected",
@@ -282,22 +281,21 @@ class AttentionRagEngine:
             model_version="manual-user-override",
             status="matched",
             app_id=app_id,
-            candidates=candidates,
+            candidates=[app_id],
             confidence=1.0,
             scores={app_id: 1.0},
             reason="manual_user_selection",
         )
 
     def route(self, query: str, has_dataset: bool = False) -> RouteOutcome:
-        candidates = self.get_candidates()
         hits = self.retrieve(query)
 
         if not hits and not (has_dataset and "data-explorer" in self.manifests_by_id):
             return RouteOutcome(
                 model_version=self.model_version,
-                status="unmatched",
+                status="chat",
                 app_id=None,
-                candidates=candidates,
+                candidates=[],
                 confidence=0.0,
                 scores={},
                 reason="below_min_similarity",
@@ -318,32 +316,49 @@ class AttentionRagEngine:
         best_app, best_conf = ranked[0]
         second_conf = ranked[1][1] if len(ranked) > 1 else 0.0
         cur_margin = best_conf - second_conf
+        top_two = [app_id for app_id, _ in ranked[:2]]
 
         if best_app == "none":
-            reason = "matched_unknown_manifest"
-        elif best_conf < self.threshold:
-            reason = f"low_confidence ({best_conf:.3f} < {self.threshold})"
-        elif cur_margin < self.margin:
-            reason = f"ambiguous_margin ({cur_margin:.3f} < {self.margin})"
-        else:
             return RouteOutcome(
                 model_version=self.model_version,
-                status="matched",
-                app_id=best_app,
-                candidates=candidates,
+                status="chat",
+                app_id=None,
+                candidates=[],
                 confidence=round(best_conf, 4),
                 scores=scores_dict,
-                reason="rag_attention_matched",
+                reason="matched_unknown_manifest",
+            )
+
+        if best_conf < self.threshold:
+            return RouteOutcome(
+                model_version=self.model_version,
+                status="manual_selection",
+                app_id=None,
+                candidates=top_two,
+                confidence=round(best_conf, 4),
+                scores=scores_dict,
+                reason=f"low_confidence ({best_conf:.3f} < {self.threshold})",
+            )
+
+        if cur_margin < self.margin:
+            return RouteOutcome(
+                model_version=self.model_version,
+                status="manual_selection",
+                app_id=None,
+                candidates=top_two,
+                confidence=round(best_conf, 4),
+                scores=scores_dict,
+                reason=f"ambiguous_margin ({cur_margin:.3f} < {self.margin})",
             )
 
         return RouteOutcome(
             model_version=self.model_version,
-            status="unmatched",
-            app_id=None,
-            candidates=candidates,
+            status="matched",
+            app_id=best_app,
+            candidates=[best_app],
             confidence=round(best_conf, 4),
             scores=scores_dict,
-            reason=reason,
+            reason="rag_attention_matched",
         )
 
 

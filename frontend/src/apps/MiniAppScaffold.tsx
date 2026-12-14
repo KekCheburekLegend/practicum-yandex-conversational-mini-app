@@ -4,6 +4,7 @@ import type { AppId } from '../api/types';
 import type { Inspection } from '../renderer/schema';
 import { SchemaRenderer, type UIAction } from '../renderer/SchemaRenderer';
 import styles from './apps.module.css';
+import { StudioIcon } from '../StudioIcon';
 import {
   describeError,
   type MiniAppInspectEvent,
@@ -79,7 +80,7 @@ export function MiniAppScaffold({
   if (!session) {
     return (
       <section className={styles.empty} aria-label={`Запуск ${title}`}>
-        <span className={styles.emptyIcon} aria-hidden="true">◈</span>
+        <span className={styles.emptyIcon}><StudioIcon name={appId} /></span>
         <h3>{title}</h3>
         <p>{hint}</p>
         {launchControls}
@@ -92,7 +93,7 @@ export function MiniAppScaffold({
   return (
     <section className={styles.session} aria-label={`${title}: сессия`}>
       <div className={styles.sessionBar}>
-        <span>Сессия</span>
+        <span>Сессия {session.session_id.slice(0, 8)}</span>
         <code>{session.session_id}</code>
         <span className={styles.version}>версия {session.state_version}</span>
       </div>

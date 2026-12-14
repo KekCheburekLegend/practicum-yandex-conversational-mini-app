@@ -129,11 +129,14 @@ export interface RouteInspection {
 export interface RouteResponse {
   conversation_id: string;
   message_id: string | number;
+  assistant_message_id?: string | number;
   route_trace_id: number;
   status: string;
   app_id: string | null;
   candidates: string[];
   launch_endpoint: string | null;
+  /** Deterministic or AI answer for a regular chat turn. */
+  answer?: string | null;
   inspect: RouteInspection;
   [key: string]: unknown;
 }
@@ -188,9 +191,12 @@ export interface ConversationListResponse {
 /** Trace fields embedded into history messages by the runtime. */
 export interface ConversationHistoryInspect {
   route_trace_id?: number | null;
+  model_version?: string | null;
   status?: string;
   selected_app?: string | null;
+  candidates?: string[] | null;
   confidence?: number | null;
+  scores?: Record<string, number> | null;
   reason?: string | null;
   latency_ms?: number | null;
   [key: string]: unknown;
@@ -207,6 +213,8 @@ export interface ChatMessage {
   app_session_id?: string | null;
   state_version?: number | null;
   handoff_payload?: unknown;
+  /** Query of the user message this studio turn responds to. */
+  source_query?: string | null;
   inspect?: ConversationHistoryInspect | null;
   created_at?: string;
   [key: string]: unknown;

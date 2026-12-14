@@ -26,7 +26,8 @@ export function AuthPanel({ onAuthenticated }: { onAuthenticated: () => void }) 
     <form onSubmit={submit}>
       <fieldset disabled={busy}>
         <label>Логин<input name="username" required minLength={signup ? 3 : 1} maxLength={64}
-          pattern={signup ? '[a-zA-Z0-9_-]+' : undefined} autoComplete="username" /></label>
+          pattern={signup ? '[a-zA-Z0-9_-]+' : undefined} autoComplete="username"
+          autoCapitalize="none" spellCheck={false} /></label>
         {signup && <label>Отображаемое имя<input name="display_name" required maxLength={128} autoComplete="nickname" /></label>}
         <label>Пароль<input name="password" type="password" required minLength={signup ? 6 : 1} maxLength={128}
           autoComplete={signup ? 'new-password' : 'current-password'} /></label>

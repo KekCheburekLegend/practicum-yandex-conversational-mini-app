@@ -14,10 +14,15 @@ runtime работают с `RouterProtocol`, а реализацию выбир
 | `backend/router/factory.py` | `build_router(onnx_cls=None)`: выбор backend по переменным окружения и безопасная инициализация. |
 
 `RouteOutcome` всегда содержит `status`, `app_id`, `candidates`, `confidence`,
-`scores` (включая `unknown`), `reason` и `model_version`. Успешный выбор имеет
-`status="matched"` и один кандидат. Неуверенный выбор имеет
-`status="manual_selection"`, `app_id=None` и двух кандидатов; приложение при
-этом не запускается и изменяющие действия не выполняются.
+`scores` (включая `unknown`), `reason` и `model_version`.
+
+- `status="matched"` — выбран один инструмент, `candidates=[app_id]`.
+- `status="manual_selection"` — уверенности недостаточно: `app_id=None`, в
+  `candidates` два приложения; приложение не запускается и изменяющие
+  действия не выполняются.
+- `status="chat"` — запрос не требует mini-app (обычный разговор, справка,
+  off-topic): `app_id=None`, `candidates=[]`, chat shell отвечает текстом.
+  Неизвестный запрос по-прежнему не запускает изменяющую операцию.
 
 ## Backends
 
@@ -101,10 +106,11 @@ Lifespan в `backend/main.py` вызывает `build_router(OnnxE5Router)`. П�
 
 `tests/test_router.py` содержит контрольный набор из 96 размеченных запросов:
 по 32 на каждое приложение, на русском и английском. Отдельно проверяются
-10 неоднозначных/неизвестных запросов: они обязаны вернуть
-`manual_selection` с двумя кандидатами и не запускать приложение. Тест
-требует accuracy не ниже `0.90`; текущий rule-based baseline проходит набор
-без ошибок.
+10 неоднозначных/неизвестных запросов: они обязаны не запускать приложение —
+вернуть `manual_selection` с двумя кандидатами либо `chat` без кандидатов.
+Тест требует accuracy не ниже `0.90`; текущий rule-based baseline проходит
+набор без ошибок. Тот же набор используется офлайн-evaluator'ом:
+`python scripts/evaluate.py` ([evaluator.md](evaluator.md)).
 
 Тесты не требуют PostgreSQL, ONNX-артефактов или сети. Проверки фабрики
 подменяют `snapshot_download` на функцию, которая падает при вызове, и тем

@@ -19,6 +19,8 @@
 
 export type Scalar = string | number | boolean | null;
 
+import { parseFormula } from './formula';
+
 export type DataExplorerColumn = {
   name: string;
   type: 'number' | 'string' | 'boolean' | 'mixed' | 'empty';
@@ -43,6 +45,19 @@ export type DataExplorerConfig = {
   filters: DataExplorerFilter[];
   group_by: string | null;
   what_if: DataExplorerWhatIf | null;
+  /**
+   * Client-side "new column" formulas (`total = price * qty`). They are
+   * applied before filters so a derived column can be filtered and grouped.
+   * Not part of the backend contract: saving sends the base configuration,
+   * and formulas are recomputed locally from the source rows.
+   */
+  formulas?: DataExplorerComputedColumn[];
+};
+
+export type DataExplorerComputedColumn = {
+  name: string;
+  /** Full formula text, e.g. `total = price * qty`. */
+  text: string;
 };
 
 export type DataExplorerAggregates = {
@@ -92,11 +107,16 @@ function compareScalars(left: Scalar, right: Scalar): number {
   return 0;
 }
 
-function matchesFilter(row: DataExplorerRow, filter: DataExplorerFilter): boolean {
+function matchesFilter(
+  row: DataExplorerRow,
+  filter: DataExplorerFilter,
+  derivedColumns: readonly string[] = [],
+): boolean {
   // Configurations restored from a different dataset may reference a missing
   // column. The backend rejects them; the interactive client ignores the
-  // filter so the rest of the dashboard remains usable.
-  if (!Object.hasOwn(row, filter.column)) return true;
+  // filter so the rest of the dashboard remains usable. A computed column that
+  // is absent for this row, however, means "cannot be compared" and fails.
+  if (!Object.hasOwn(row, filter.column)) return !derivedColumns.includes(filter.column);
 
   const value = row[filter.column];
   switch (filter.operator) {
@@ -125,9 +145,10 @@ function matchesFilter(row: DataExplorerRow, filter: DataExplorerFilter): boolea
 export function applyFilters(
   rows: readonly DataExplorerRow[],
   filters: readonly DataExplorerFilter[],
+  derivedColumns: readonly string[] = [],
 ): DataExplorerRow[] {
   return rows
-    .filter(row => filters.every(filter => matchesFilter(row, filter)))
+    .filter(row => filters.every(filter => matchesFilter(row, filter, derivedColumns)))
     .map(copyRow);
 }
 
@@ -274,7 +295,7 @@ export function groupAndAggregate(
 }
 
 /**
- * Runs the full pipeline: filters -> what-if -> grouping.
+ * Runs the full pipeline: computed columns -> filters -> what-if -> grouping.
  * Numeric columns are inferred from the original rows (like dataset metadata),
  * so filtered-out rows cannot change the set of reported sums.
  */
@@ -283,11 +304,48 @@ export function computeDashboard(
   config: DataExplorerConfig,
 ): { rows: DataExplorerRow[]; aggregates: DataExplorerAggregates } {
   const filters = config.filters ?? [];
-  const semanticColumns = numericColumnsOf(rows);
-  const filtered = applyFilters(rows, filters);
+  const withComputed = applyComputedColumns(rows, config.formulas ?? []);
+  const semanticColumns = numericColumnsOf(withComputed);
+  const filtered = applyFilters(withComputed, filters, (config.formulas ?? []).map((item) => item.name));
   const transformed = applyWhatIf(filtered, config.what_if ?? null);
   const aggregates = groupAndAggregate(transformed, config.group_by ?? null, semanticColumns);
   return { rows: transformed, aggregates };
+}
+
+/**
+ * Adds derived numeric columns row by row, before filters run. Rows stay
+ * immutable; a formula that cannot be evaluated for a row leaves that cell out
+ * instead of writing a misleading `0`.
+ */
+export function applyComputedColumns(
+  rows: readonly DataExplorerRow[],
+  columns: readonly DataExplorerComputedColumn[],
+): DataExplorerRow[] {
+  if (columns.length === 0) return rows as DataExplorerRow[];
+  // Parse each formula once, not once per row: datasets reach 5000 rows.
+  const plans = columns.map((column) => {
+    try {
+      return { column, plan: parseFormula(column.text) };
+    } catch {
+      return { column, plan: null };
+    }
+  });
+  return rows.map((row) => {
+    const next = copyRow(row);
+    for (const { column, plan } of plans) {
+      if (!plan) continue;
+      const values: Record<string, number> = {};
+      for (const [name, cell] of Object.entries(row)) {
+        if (isFiniteNumber(cell)) values[name] = cell;
+      }
+      // A referenced cell that is missing/null keeps the column empty for this
+      // row; otherwise the parser would treat it as 0 and invent a value.
+      if (plan.variables.some((name) => values[name] === undefined)) continue;
+      const value = plan.evaluate(values);
+      if (Number.isFinite(value)) next[column.name] = roundToSix(value);
+    }
+    return next;
+  });
 }
 
 /** Formats a scalar for the Schema Renderer table. Null/missing cells become "". */

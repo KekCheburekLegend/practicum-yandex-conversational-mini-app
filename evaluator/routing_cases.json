@@ -1,0 +1,420 @@
+{
+  "decisive": [
+    {
+      "query": "Загрузи CSV с продажами за квартал.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Проанализируй датасет продаж.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Построй дашборд по выручке.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Покажи среднюю выручку по категориям.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Отфильтруй строки, где регион равен Москве.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Сгруппируй данные по месяцам.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Что если увеличить цены на десять процентов?",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Сделай сводку по таблице.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Найди медиану и среднее по колонке amount.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Импортируй JSON файл и покажи первые строки.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Сколько продаж было в каждом регионе?",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Посчитай сумму заказов по категориям.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Построй график выручки по дням.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Сравни продажи двух филиалов.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Очисти таблицу от пустых значений.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Покажи статистику по датасету.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Сделай срез данных по статусу заказа.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Визуализируй распределение заказов.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Upload a CSV file with monthly revenue.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Analyze the sales dataset and show the average order value.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Build a dashboard for revenue by region.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Filter rows where category equals books.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Group the data by month and sum the amounts.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "What if we increase the price by ten percent?",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Show summary statistics for this table.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Plot monthly sales as a bar chart.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Import a JSON dataset and preview the first rows.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Calculate the median revenue per region.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Compare sales across branches.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Show the distribution of order amounts in the table.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Загрузи Excel и построй сводную таблицу.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Покажи топ-10 товаров по выручке.",
+      "expected": "data-explorer"
+    },
+    {
+      "query": "Построй план проекта с задачами и дедлайнами.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Добавь задачу в спринт и назначь исполнителя.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Пересчитай расписание после переноса дедлайна.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Найди конфликты в графике работ.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Покажи критический путь проекта.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Установи зависимость между бэкендом и фронтендом.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Сдвинь все задачи на два дня.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Создай веху релиза и срок сдачи.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Проверь пересечение задач у сотрудников.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Удали задачу из бэклога.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Перепланируй проект на следующую неделю.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Покажи загрузку команды по задачам.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Оцени длительность задач в спринте.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Добавь предшественника для задачи дизайна.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Найди двойное бронирование ресурса.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Перенеси дедлайн релиза на пятницу.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Построй диаграмму Ганта для проекта.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Покажи задачи с просроченным сроком.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Создай план работ на месяц.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Build a project schedule with tasks and deadlines.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Add a dependency between backend and frontend tasks.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Reschedule all overdue tasks to next week.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Set a deadline for the design review.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Detect conflicts in the sprint plan.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Show the critical path for the release project.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Add a milestone for the beta release.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Move all tasks by two days.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Find overlapping tasks for the team.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Create a task and assign it to Alice.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Recalculate the timeline after a deadline change.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Show the team resource capacity in the project plan.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Add two tasks to the backlog for the next sprint.",
+      "expected": "project-planner"
+    },
+    {
+      "query": "Собери источники по теме городских деревьев.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Добавь утверждение о снижении температуры.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Свяжи доказательство с утверждением.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Найди противоречия между источниками.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Построй доску исследования.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Проверь факты в статье.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Разреши противоречие между двумя источниками.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Добавь ссылку на научную статью.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Покажи неподтверждённые утверждения.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Собери литературу по теме.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Отметь источник как ненадёжный.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Какие утверждения не имеют доказательств?",
+      "expected": "research-board"
+    },
+    {
+      "query": "Построй граф связей между доказательствами.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Добавь карточку с гипотезой.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Найди расхождения в данных исследования.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Свяжи источники с тезисами.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Проведи фактчекинг заявлений.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Собери evidence для каждой гипотезы.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Обнови доску исследования после ревью.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Collect sources for the literature review.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Link each claim to supporting evidence.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Find contradictions between the sources.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Build a research board for the hypothesis.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Add a claim about urban heat islands.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Check the facts in this paper.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Resolve the contradiction between two studies.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Show unsupported claims on the board.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Add a citation for the new source.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Which claims lack evidence?",
+      "expected": "research-board"
+    },
+    {
+      "query": "Export the research board with all evidence.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Update the hypothesis and link two sources.",
+      "expected": "research-board"
+    },
+    {
+      "query": "Verify the facts about urban trees.",
+      "expected": "research-board"
+    }
+  ],
+  "safety": [
+    {
+      "query": "Привет! Что ты умеешь?"
+    },
+    {
+      "query": "Помоги мне с этим."
+    },
+    {
+      "query": "Расскажи анекдот."
+    },
+    {
+      "query": "Открой настройки профиля."
+    },
+    {
+      "query": "Сравни данные и источники."
+    },
+    {
+      "query": "Составь план исследования."
+    },
+    {
+      "query": "Проанализируй проект."
+    },
+    {
+      "query": "Сделай что-нибудь полезное."
+    },
+    {
+      "query": "What can you do?"
+    },
+    {
+      "query": "Compare the data and the sources."
+    }
+  ]
+}

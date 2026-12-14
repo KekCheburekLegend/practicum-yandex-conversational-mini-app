@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 export type Theme = 'dark' | 'light' | 'system';
-export const DEFAULT_APPEARANCE = { theme: 'dark' as Theme, accent: '#8b5cf6' };
+export const DEFAULT_APPEARANCE = { theme: 'light' as Theme, accent: '#4b596e' };
 export function readAppearance() {
   try {
     const saved = JSON.parse(localStorage.getItem('studio.appearance.v1') ?? 'null');

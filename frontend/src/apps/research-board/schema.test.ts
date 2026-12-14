@@ -155,6 +155,7 @@ describe('research board schema builder', () => {
     expect(formActions).toEqual(
       new Set([
         'add_claim',
+        'update_claim',
         'add_source',
         'add_evidence',
         'add_link',
@@ -174,6 +175,16 @@ describe('research board schema builder', () => {
     expect(inputNames).toEqual(
       new Set(['claim_text', 'source_title', 'source_url', 'excerpt', 'locator', 'from_id', 'note', 'link_ids']),
     );
+    // The claim editor lives on the card and in the forms; the form's select
+    // names its source so the new text lands on the chosen claim.
+    const updateClaim = nodes.find(
+      (node): node is Extract<Node, { component_type: 'form' }> =>
+        node.component_type === 'form' && node.props.action === 'update_claim',
+    );
+    const claimSelect = updateClaim?.nodes.find(
+      (node): node is Extract<Node, { component_type: 'filter' }> => node.component_type === 'filter',
+    );
+    expect(claimSelect?.props).toMatchObject({ name: 'claim_id', action: 'select_update_claim' });
   });
 
   it('expands the open contradictions list without invalidating the schema', () => {

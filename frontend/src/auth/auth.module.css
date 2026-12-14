@@ -1,5 +1,6 @@
-.panel { max-width: 480px; width: 100%; margin: auto; padding: 28px; overflow-y: auto; }
-.panel p { color: var(--muted); line-height: 1.7; }
-.panel fieldset { display: grid; gap: 16px; border: 0; padding: 0; }
-.panel label { display: grid; gap: 8px; }
-.panel input { background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 12px; border-radius: 8px; font: inherit; width: 100%; }
+.panel { max-width: 520px; width: 100%; margin: auto; padding: 14px 16px 18px; overflow-y: auto; }
+.panel p { margin: 0 0 10px; color: var(--muted); font-size: 10.5px; line-height: 1.55; }
+.panel fieldset { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; }
+.panel legend { padding: 0; color: var(--faint); font-size: 8.5px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+.panel label { display: grid; gap: 4px; color: var(--faint); font-size: 8.5px; letter-spacing: .05em; text-transform: uppercase; }
+.panel input { width: 100%; padding: 6px 8px; background: var(--canvas); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; font: inherit; font-size: 11px; letter-spacing: 0; text-transform: none; }

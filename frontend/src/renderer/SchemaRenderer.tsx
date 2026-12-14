@@ -42,11 +42,19 @@ function graphViewBox(layout: PositionedGraphNode[]) {
   return { x: minX, y: minY, width: Math.max(maxX - minX, 1), height: Math.max(maxY - minY, 1) };
 }
 
+// A `value` preselected by the host (e.g. the link clicked on a graph) is the
+// form's starting value; the select stays uncontrolled so picking works.
 function Filter({ node, emit }: PrimitiveProps) {
   const setField = useContext(FormFields);
-  if (node.component_type !== 'filter') return null;
+  const initial = node.component_type === 'filter' ? node.props.value : undefined;
+  const selected = useRef(initial);
+  useEffect(() => {
+    if (node.component_type === 'filter' && initial !== undefined) {
+      setField?.(node.props.name ?? node.props.action, initial);
+    }
+  }, [initial, setField, node]);  if (node.component_type !== 'filter') return null;
   return <label className={styles.field}>
-    {node.props.label}<select defaultValue="" onChange={event => {
+    {node.props.label}<select defaultValue={selected.current ?? ''} onChange={event => {
       setField?.(node.props.name ?? node.props.action, event.target.value);
       emit(node.props.action, { value: event.target.value });
     }}>

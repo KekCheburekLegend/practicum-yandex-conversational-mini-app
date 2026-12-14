@@ -211,8 +211,18 @@ export function operationFromAction(
       };
     }
 
-    case 'set_resolution': {
-      const linkId = required(action.payload, 'link_id', 'Выберите противоречие.');
+    case 'update_claim': {
+      const claimId = required(action.payload, 'claim_id', 'Выберите утверждение.');
+      if (!claimExists(board, claimId)) {
+        throw new FormActionError('Выбранное утверждение отсутствует на доске.');
+      }
+      return updateClaimOperation(
+        claimId,
+        required(action.payload, 'claim_text', 'Укажите новую формулировку.'),
+      );
+    }
+
+    case 'set_resolution': {      const linkId = required(action.payload, 'link_id', 'Выберите противоречие.');
       const target = board.links.find(
         (link) => link.id === linkId && link.relation === 'contradicts',
       );
@@ -265,6 +275,25 @@ export function operationFromAction(
   }
 }
 
+/**
+ * In-place claim edit from the board card: the id never changes, only the text.
+ */
+export function updateClaimOperation(
+  claimId: string,
+  text: string,
+): ResearchBoardOperation {
+  const value = maxLength(
+    text.trim(),
+    MAX_TEXT,
+    'Текст утверждения не должен превышать 4000 символов.',
+  );
+  if (!value) throw new FormActionError('Текст утверждения не может быть пустым.');
+  if (!IDENTIFIER.test(claimId)) {
+    throw new FormActionError('Некорректный ID утверждения.');
+  }
+  return { action: 'update_claim', claim: { id: claimId, text: value } };
+}
+
 /** Critical operations require a server-side confirmation before execution. */
 export function isCriticalOperation(operation: ResearchBoardOperation): boolean {
   return (
@@ -278,6 +307,8 @@ export function operationLabel(operation: ResearchBoardOperation): string {
   switch (operation.action) {
     case 'add_claim':
       return 'Добавление утверждения';
+    case 'update_claim':
+      return 'Изменение утверждения';
     case 'add_source':
       return 'Добавление источника';
     case 'add_evidence':

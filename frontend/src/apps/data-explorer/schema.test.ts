@@ -136,6 +136,7 @@ describe('configFromPayload', () => {
       ],
       group_by: 'category',
       what_if: { column: 'amount', operation: 'multiply', value: 1.2 },
+      formulas: [],
     });
   });
 
@@ -377,7 +378,40 @@ describe('applyConfigAction', () => {
       filters: [{ column: 'category', operator: 'eq', value: 'курсы' }],
       group_by: null,
       what_if: null,
+      formulas: [],
     });
+  });
+
+  it('adds a new computed column from the formula form', () => {
+    const numericContext: ConfigActionContext = {
+      ...context,
+      baseRows: [
+        { amount: 10, quantity: 2, category: 'книги' },
+        { amount: 20, quantity: 3, category: 'курсы' },
+      ],
+    };
+    const added = applyConfigAction(
+      emptyConfig(),
+      action('add_formula', { formula: 'total = amount * quantity' }),
+      numericContext,
+    );
+    expect(added.error).toBeNull();
+    expect(added.config.formulas).toEqual([{ name: 'total', text: 'total = amount * quantity' }]);
+    expect(added.notice).toContain('total');
+
+    const unknown = applyConfigAction(
+      emptyConfig(),
+      action('add_formula', { formula: 'total = amount * cost' }),
+      numericContext,
+    );
+    expect(unknown.error).toMatch(/cost/);
+
+    const textColumn = applyConfigAction(
+      emptyConfig(),
+      action('add_formula', { formula: 'bad = category + 1' }),
+      numericContext,
+    );
+    expect(textColumn.error).toMatch(/category/);
   });
 
   it('applies and validates the what-if form payload', () => {

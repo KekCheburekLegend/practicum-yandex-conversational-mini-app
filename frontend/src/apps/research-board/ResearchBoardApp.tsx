@@ -20,6 +20,7 @@ import type {
   ResearchBoardSession,
 } from '../../api/types';
 import {
+  assessBoard,
   buildHandoffPreview,
   boardSummary,
   type Board,
@@ -36,15 +37,32 @@ import {
   type MiniAppProps,
 } from '../types';
 import { boardFromPayload, isBoardFilter } from './board';
+import { BoardCanvas } from './BoardCanvas';
+import shared from '../apps.module.css';
 import {
   isCriticalOperation,
   operationFromAction,
   operationLabel,
+  updateClaimOperation,
 } from './operations';
-import { buildResearchBoardSchema } from './schema';
+import { buildResearchBoardPanel, buildResearchBoardReport, type ResearchBoardPanel } from './schema';
 import styles from './research-board.module.css';
 
 const FIXTURE = 'urban-trees' as const;
+
+/** Short heading over the form opened from a board button. */
+const PANEL_TITLES: Record<ResearchBoardPanel, string> = {
+  claim: 'Новое утверждение',
+  'claim-edit': 'Изменить утверждение',
+  source: 'Новый источник',
+  evidence: 'Новое доказательство',
+  link: 'Новая связь',
+  resolve: 'Решить противоречие',
+  'delete-claim': 'Удалить утверждение',
+  'delete-links': 'Удалить связи',
+  export: 'Экспорт доски',
+  handoff: 'Итог в чат',
+};
 const CONFLICT_MESSAGE =
   'Доска изменилась или подтверждение устарело. Данные обновлены — проверьте доску и повторите действие.';
 
@@ -165,6 +183,13 @@ export function ResearchBoardApp(props: MiniAppProps) {
   );
   const [filter, setFilter] = useState<BoardFilter>('Все');
   const [showContradictions, setShowContradictions] = useState(false);
+  /** Read-only report (stats + open contradictions), hidden by default. */
+  const [reportOpen, setReportOpen] = useState(false);
+  /** The add/edit form opened from a canvas button, rendered right above it. */
+  const [panel, setPanel] = useState<ResearchBoardPanel | null>(null);
+  /** Claim picked on a card: its form opens with this id (and text) filled in. */
+  const [focusClaimId, setFocusClaimId] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,6 +201,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
   const [handoffWarning, setHandoffWarning] = useState<HandoffPreview | null>(null);
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const [handingOff, setHandingOff] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const { session, onSessionChange, onHandoff, onInspect } = props;
 
@@ -201,15 +227,35 @@ export function ResearchBoardApp(props: MiniAppProps) {
     [currentBoard],
   );
 
+  const assessment = useMemo(
+    () => (currentBoard ? assessBoard(currentBoard) : null),
+    [currentBoard],
+  );
+
   const schema = useMemo(() => {
     if (!currentBoard || !session) return null;
-    return buildResearchBoardSchema({
+    return buildResearchBoardReport({
       board: currentBoard,
       stateVersion: session.state_version,
       filter,
       showContradictions,
     });
   }, [currentBoard, filter, session, showContradictions]);
+
+  const panelSchema = useMemo(() => {
+    if (!currentBoard || !panel) return null;
+    return buildResearchBoardPanel({
+      board: currentBoard,
+      panel,
+      focusClaimId,
+      draftText: panel === 'claim-edit' ? draftText : undefined,
+    });
+  }, [currentBoard, panel, focusClaimId, draftText]);
+
+  /** One reveal point for every button on the board: pick a form or close it. */
+  const openPanel = useCallback((next: ResearchBoardPanel) => {
+    setPanel((current) => (current === next ? null : next));
+  }, []);
 
   const handleSchemaInspection = useCallback(
     (inspection: Inspection) => {
@@ -400,13 +446,68 @@ export function ResearchBoardApp(props: MiniAppProps) {
 
     let operation: ResearchBoardOperation;
     try {
-      operation = operationFromAction(action, currentBoard);
+      operation = action.action === 'update_claim_card'
+        ? updateClaimOperation(
+          String(action.payload.claim_id ?? ''),
+          String(action.payload.claim_text ?? ''),
+        )
+        : operationFromAction(action, currentBoard);
     } catch (formError) {
       setError(describeError(formError));
       return;
     }
     void submitOperation(operation);
   }
+
+  /** Claim card editor on the canvas: the text goes through `update_claim`. */
+  function editClaim(claimId: string, text: string) {
+    handleAction({
+      app_id: 'research-board',
+      action: 'update_claim',
+      payload: { claim_id: claimId, claim_text: text },
+    });
+  }
+
+  /** A card edit that needs the full form: opens it with this claim filled in. */
+  function openClaimEditor(claimId: string, text: string) {
+    setFocusClaimId(claimId);
+    setDraftText(text);
+    setPanel('claim-edit');
+  }
+
+  /** Canvas "add" buttons open the form that matches them. */
+  function addPanel(target: ResearchBoardPanel) {
+    if (target === 'claim-edit') setDraftText('');
+    openPanel(target);
+  }
+
+  const lastCommandId = useRef<number | null>(props.command?.id ?? null);
+
+  useEffect(() => {
+    const command = props.command;
+    if (!command || command.id === lastCommandId.current) return;
+    lastCommandId.current = command.id;
+    if (command.kind === 'export') {
+      handleAction({ app_id: 'research-board', action: 'export', payload: {} });
+    } else {
+      setSaveNotice('Доска сохраняется на сервере после каждой операции.');
+    }
+  }, [props.command]); // handleAction reads the current board/session render.
+
+  useEffect(() => {
+    if (!summary) return;
+    props.onStatus?.('research-board', {
+      conflicts: summary.contradictions,
+      synthesis: summary.claims > 0
+        ? Math.round((summary.confirmed / summary.claims) * 100)
+        : 0,
+      metrics: [],
+    });
+  }, [summary, props.onStatus]);
+
+  useEffect(() => () => {
+    props.onStatus?.('research-board', null);
+  }, [props.onStatus]);
 
   if (!session) {
     return (
@@ -436,26 +537,23 @@ export function ResearchBoardApp(props: MiniAppProps) {
       aria-label="Research Board: сессия"
       aria-busy={busy || refreshing || confirming || handingOff}
     >
-      <div className={styles.sessionBar}>
+      <div className={shared.sessionBar}>
         <span>Сессия</span>
         <code>{session.session_id}</code>
-        <span className={styles.version}>версия {session.state_version}</span>
-        {summary && (
-          <button
-            type="button"
-            className={styles.contradictionChip}
-            aria-expanded={showContradictions}
-            aria-label={`Неразрешённые противоречия: ${summary.contradictions}. ${
-              showContradictions ? 'Скрыть список' : 'Показать список'
-            }`}
-            onClick={() => setShowContradictions((value) => !value)}
-          >
-            Противоречия: {summary.contradictions}
-          </button>
-        )}
-        {busy && <span className={styles.status} role="status">Сохраняю изменения…</span>}
-        {refreshing && <span className={styles.status} role="status">Обновляю доску…</span>}
-        {handingOff && <span className={styles.status} role="status">Возвращаю итог…</span>}
+        <span className={shared.version}>state_version {session.state_version}</span>
+        <span
+          className={busy || refreshing || handingOff ? styles.status : styles.saved}
+          role="status"
+          aria-live="polite"
+        >
+          {busy
+            ? 'Сохраняю изменения…'
+            : refreshing
+              ? 'Обновляю доску…'
+              : handingOff
+                ? 'Возвращаю итог…'
+                : saveNotice ?? 'Сохранено'}
+        </span>
       </div>
 
       {error && (
@@ -483,16 +581,157 @@ export function ResearchBoardApp(props: MiniAppProps) {
         <p className={styles.error} role="alert">{handoffError}</p>
       )}
 
-      {schema ? (
-        <div className={styles.board}>
+      {currentBoard && assessment && (
+        <BoardCanvas
+          board={currentBoard}
+          assessment={assessment}
+          filter={filter}
+          mode={props.displayMode === 'alternate' ? 'graph' : 'kanban'}
+          onFilter={(next) => setFilter(next)}
+          onEditClaim={busy || pending ? undefined : editClaim}
+          onOpenClaimForm={busy || pending ? undefined : openClaimEditor}
+          onAdd={busy || pending ? undefined : addPanel}
+        />
+      )}
+
+      {/* The opened form sits right under the board it changes. */}
+      {panelSchema && panel && (
+        <div className={styles.formsPanel} data-panel={panel}>
+          <div className={styles.formsPanelBar}>
+            <span>{PANEL_TITLES[panel]}</span>
+            <button type="button" onClick={() => setPanel(null)}>Закрыть</button>
+          </div>
+          <SchemaRenderer
+            schema={panelSchema}
+            onAction={handleAction}
+            onInspect={handleSchemaInspection}
+          />
+        </div>
+      )}
+
+      <div className={styles.formsBlock}>
+        <div className={styles.toolGroups}>
+          <span className={styles.toolGroup}>
+            <span className={styles.toolGroupLabel}>Утверждения</span>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'claim'}
+              onClick={() => addPanel('claim')}
+            >
+              Добавить
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'claim-edit'}
+              disabled={!currentBoard || currentBoard.claims.length === 0}
+              onClick={() => addPanel('claim-edit')}
+            >
+              Изменить
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'delete-claim'}
+              disabled={!currentBoard || currentBoard.claims.length === 0}
+              onClick={() => openPanel('delete-claim')}
+            >
+              Удалить
+            </button>
+          </span>
+          <span className={styles.toolGroup}>
+            <span className={styles.toolGroupLabel}>Источники</span>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'source'}
+              onClick={() => addPanel('source')}
+            >
+              Источник
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'evidence'}
+              disabled={!currentBoard || currentBoard.sources.length === 0}
+              onClick={() => addPanel('evidence')}
+            >
+              Доказательство
+            </button>
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'link'}
+              disabled={!currentBoard
+                || currentBoard.claims.length === 0
+                || currentBoard.sources.length === 0}
+              onClick={() => addPanel('link')}
+            >
+              Связь
+            </button>
+          </span>
+          <button
+            type="button"
+            className={styles.toolButton}
+            aria-expanded={panel === 'resolve'}
+            onClick={() => addPanel('resolve')}
+          >
+            Решить спор
+          </button>
+          {currentBoard && currentBoard.links.length > 0 && (
+            <button
+              type="button"
+              className={styles.toolButton}
+              aria-expanded={panel === 'delete-links'}
+              onClick={() => openPanel('delete-links')}
+            >
+              Удалить связи
+            </button>
+          )}
+          <button
+            type="button"
+            className={styles.toolButton}
+            aria-expanded={panel === 'export'}
+            onClick={() => openPanel('export')}
+          >
+            Экспорт
+          </button>
+          <button
+            type="button"
+            className={styles.toolButton}
+            aria-expanded={panel === 'handoff'}
+            onClick={() => openPanel('handoff')}
+          >
+            Итог в чат
+          </button>
+        </div>
+        <button
+          type="button"
+          className={styles.formsToggle}
+          aria-expanded={reportOpen}
+          aria-controls="board-report"
+          title="Сводка доски: версия, счётчики и открытые противоречия"
+          onClick={() => {
+            // The report is also where the open contradictions are listed.
+            const next = !reportOpen;
+            setReportOpen(next);
+            setShowContradictions(next);
+          }}
+        >
+          <span className={styles.formsChevron} data-open={reportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+          Отчёт
+        </button>
+      </div>
+
+      {reportOpen && schema && (
+        <div id="board-report" className={styles.board}>
           <SchemaRenderer
             schema={schema}
             onAction={handleAction}
             onInspect={handleSchemaInspection}
           />
         </div>
-      ) : (
-        <p className={styles.status} role="status">Готовлю доску…</p>
       )}
 
       {pending && (

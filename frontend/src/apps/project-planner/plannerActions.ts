@@ -37,10 +37,12 @@ export const PROJECT_PLANNER_FIXTURES = [
 export const CRITICAL_PLANNER_ACTIONS = [
   'delete_task',
   'bulk_shift_durations',
-  'export',
 ] as const;
 
 const CRITICAL_ACTION_SET: ReadonlySet<string> = new Set(CRITICAL_PLANNER_ACTIONS);
+
+/** Task/dependency ids accepted by the backend `Identifier` constraint. */
+const IDENTIFIER = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function isCriticalPlannerAction(action: string): boolean {
   return CRITICAL_ACTION_SET.has(action);
@@ -159,6 +161,23 @@ function selectedTask(plan: PlannerPlan, selectedTaskId: string | null): Planner
 }
 
 /**
+ * Builds the identifier for a task created from the simplified "add task"
+ * form. Auto ids never collide with existing tasks: the alphabetic stem gets
+ * the next unused number, so `t` becomes `t6` and `docs` becomes `docs1`.
+ */
+export function nextTaskId(plan: PlannerPlan, preferred?: string): string {
+  const used = new Set(plan.tasks.map((task) => task.id));
+  const stem = (preferred ?? '').trim().replace(/\d+$/, '').replace(/-+$/, '') || 'task';
+  let counter = 1;
+  let candidate = `${stem}-${counter}`;
+  while (used.has(candidate)) {
+    counter += 1;
+    candidate = `${stem}-${counter}`;
+  }
+  return candidate;
+}
+
+/**
  * Maps one renderer action payload to a complete planner operation.
  * Returns `null` for navigation/filter/handoff actions handled by the app.
  */
@@ -167,13 +186,18 @@ export function buildPlannerOperation(
   payload: PlannerActionPayload,
   plan: PlannerPlan,
   selectedTaskId: string | null,
+  pendingRemovals?: { current: string[] },
 ): FullPlannerOperation | null {
   switch (action) {
     case 'add_task': {
-      const id = textValue(payload, 'id');
       const title = textValue(payload, 'title');
-      if (!id) throw new Error('Укажите ID новой задачи');
       if (!title) throw new Error('Укажите название новой задачи');
+      // The canvas form asks for a title only; the id field stays optional and
+      // is generated in `tN` form when the user leaves it empty.
+      const id = textValue(payload, 'id') || nextTaskId(plan, 'task');
+      if (!IDENTIFIER.test(id)) {
+        throw new Error('ID задачи может содержать только латиницу, цифры, _ и -');
+      }
       return {
         action: 'add_task',
         task: {
@@ -199,14 +223,23 @@ export function buildPlannerOperation(
       };
     }
     case 'add_dependency': {
-      const id = textValue(payload, 'id');
+      // "Reference" style form: the user picks parent/child/slope and the id and
+      // relation string are derived, so the path from data to a valid operation
+      // stays short.
       const fromTaskId = textValue(payload, 'from_task_id');
       const toTaskId = textValue(payload, 'to_task_id');
-      if (!id) throw new Error('Укажите ID зависимости');
       if (!fromTaskId || !toTaskId) throw new Error('Укажите задачи «от» и «к»');
-      const relation = textValue(payload, 'relation') || 'finish_to_start';
-      if (relation !== 'finish_to_start' && relation !== 'start_to_start') {
-        throw new Error('Тип зависимости: finish_to_start или start_to_start');
+      const depth = textValue(payload, 'depth') || 'finish_to_start';
+      const relation = depth === 'start_to_start' || depth === 'ss'
+        ? 'start_to_start'
+        : depth === 'finish_to_start' || depth === 'fs' || !depth
+          ? 'finish_to_start'
+          : null;
+      if (!relation) throw new Error('Тип зависимости: finish_to_start или start_to_start');
+      const early = textValue(payload, 'early');
+      const id = textValue(payload, 'id') || `${fromTaskId}-${toTaskId}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64);
+      if (!IDENTIFIER.test(id)) {
+        throw new Error('ID зависимости может содержать только латиницу, цифры, _ и -');
       }
       return {
         action: 'add_dependency',
@@ -215,7 +248,7 @@ export function buildPlannerOperation(
           from_task_id: fromTaskId,
           to_task_id: toTaskId,
           relation,
-          lag_days: integerValueOr(payload, 'lag_days', 'Лаг', 0),
+          lag_days: early !== '' ? 0 : integerValueOr(payload, 'lag_days', 'Лаг', 0),
         },
       };
     }
@@ -245,6 +278,39 @@ export function buildPlannerOperation(
     }
     case 'delete_task':
       return { action: 'delete_task', task_id: selectedTask(plan, selectedTaskId).id };
+    case 'update_dependency': {
+      const linkId = textValue(payload, 'id');
+      const link = plan.dependencies.find((dep) => dep.id === linkId);
+      if (!link) throw new Error('Выберите связь для изменения');
+      const depth = textValue(payload, 'depth');
+      return {
+        action: 'add_dependency',
+        dependency: {
+          ...link,
+          relation: depth === 'start_to_start' || depth === 'ss'
+            ? 'start_to_start'
+            : 'finish_to_start',
+          lag_days: integerValueOr(payload, 'lag_days', 'Лаг', link.lag_days),
+        },
+      };
+    }
+    case 'remove_dependencies': {
+      const ids = textValue(payload, 'dependency_ids')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+      if (ids.length === 0) throw new Error('Укажите ID связей через запятую');
+      for (const id of ids) {
+        if (!plan.dependencies.some((dep) => dep.id === id)) {
+          throw new Error(`Связь ${id} не найдена в плане`);
+        }
+      }
+      // The first removal goes through the normal pipeline; the rest follow it
+      // as a queued batch, one operation per link.
+      const [first, ...rest] = ids;
+      if (rest.length > 0 && pendingRemovals) pendingRemovals.current = rest;
+      return { action: 'remove_dependency', dependency_id: first };
+    }
     case 'export':
       return { action: 'export' };
     default:

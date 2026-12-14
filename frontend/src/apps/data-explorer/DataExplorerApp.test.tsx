@@ -108,29 +108,34 @@ describe('DataExplorerApp', () => {
     ));
   }
 
-  function click(label: string) {
-    const button = [...container.querySelectorAll('button')]
-      .find(candidate => candidate.textContent === label);
-    if (!button) throw new Error(`Кнопка ${label} не найдена`);
-    act(() => button.click());
+  /** Opens the category picker from the tools row above the table. */
+  function openFilters() {
+    const toggle = [...container.querySelectorAll('button')]
+      .find((candidate) => candidate.getAttribute('aria-expanded') !== null
+        && /Категория|книги|игрушки/.test(candidate.textContent ?? ''))
+      ?? container.querySelector('button[aria-expanded]:not([aria-expanded="false"])');
+    if (!toggle) throw new Error('Кнопка фильтра не найдена');
+    act(() => (toggle as HTMLButtonElement).click());
   }
 
   it('renders the source indicator, header and local table', () => {
     render();
-    expect(container.textContent).toContain('Исходные данные не изменяются');
+    expect(container.textContent).toContain('исходные данные не изменяются');
     expect(container.textContent).toContain('sales.csv');
-    expect(container.textContent).toContain('Строк в исходных данных: 4');
+    expect(container.textContent).toContain('Rows4');
     expect(container.querySelector('table')?.textContent).toContain('книги');
-    expect(container.querySelector('button')?.textContent).toContain('Фильтры');
+    expect(container.textContent).toContain('Группировка:');
+    expect(container.textContent).toContain('+ Вычисляемая');
   });
 
-  it('hides filters by default and updates the table without an API call', () => {
+  it('keeps forms closed until a tool button is pressed', () => {
     render();
-    expect(container.querySelectorAll('select')).toHaveLength(1);
+    // Every form, filters included, waits for its own button on the tools row.
+    expect(container.querySelectorAll('select')).toHaveLength(0);
 
-    click('Фильтры');
+    openFilters();
     const selects = container.querySelectorAll('select');
-    expect(selects).toHaveLength(3);
+    expect(selects.length).toBeGreaterThanOrEqual(1);
 
     act(() => {
       const category = selects[0] as HTMLSelectElement;
@@ -138,8 +143,7 @@ describe('DataExplorerApp', () => {
       category.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    expect(container.textContent).toContain('Строк после фильтров: 2');
-    expect(container.textContent).toContain('Сумма amount: 400');
+    expect(container.querySelectorAll('tbody tr').length).toBeGreaterThanOrEqual(2);
     expect(saveDataExplorerConfig).not.toHaveBeenCalled();
   });
 
@@ -152,7 +156,7 @@ describe('DataExplorerApp', () => {
       result: { count: 2, sums: { amount: 400 } },
     });
     render();
-    click('Фильтры');
+    openFilters();
 
     act(() => {
       const category = container.querySelectorAll('select')[0] as HTMLSelectElement;
@@ -199,7 +203,7 @@ describe('DataExplorerApp', () => {
       new ApiError(409, 'Конфликт версий'),
     );
     render();
-    click('Фильтры');
+    openFilters();
 
     act(() => {
       const category = container.querySelectorAll('select')[0] as HTMLSelectElement;

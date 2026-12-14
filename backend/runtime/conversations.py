@@ -74,29 +74,37 @@ async def get_history(
         .where(Message.conversation_id == conversation.id)
         .order_by(Message.id.asc())
     )
-    messages = [
-        {
-            "message_id": message.id,
-            "role": message.role,
-            "content": message.content,
-            "dataset_id": message.dataset_id,
-            "app_session_id": message.app_session_id,
-            "state_version": message.state_version,
-            "handoff_payload": message.handoff_payload,
-            "created_at": message.created_at,
-            "inspect": {
-                "route_trace_id": trace.id,
-                "status": trace.status,
-                "selected_app": trace.selected_app,
-                "confidence": trace.confidence,
-                "reason": trace.reason,
-                "latency_ms": trace.latency_ms,
+    messages = []
+    last_user_content: str | None = None
+    for message, trace in message_res.all():
+        if message.role == "user":
+            last_user_content = message.content
+        messages.append(
+            {
+                "message_id": message.id,
+                "role": message.role,
+                "content": message.content,
+                "dataset_id": message.dataset_id,
+                "app_session_id": message.app_session_id,
+                "state_version": message.state_version,
+                "handoff_payload": message.handoff_payload,
+                "created_at": message.created_at,
+                "source_query": message.content if message.role == "user" else last_user_content,
+                "inspect": {
+                    "route_trace_id": trace.id,
+                    "model_version": trace.model_version,
+                    "status": trace.status,
+                    "selected_app": trace.selected_app,
+                    "candidates": trace.candidates or [],
+                    "confidence": trace.confidence,
+                    "scores": trace.scores or {},
+                    "reason": trace.reason,
+                    "latency_ms": trace.latency_ms,
+                }
+                if trace
+                else None,
             }
-            if trace
-            else None,
-        }
-        for message, trace in message_res.all()
-    ]
+        )
 
     session_res = await db.execute(
         select(AppSession)
@@ -120,7 +128,7 @@ async def get_history(
         "sessions": sessions,
     }
 
-@router.delete("/api/v1/conversations/{conversation_id}", status_code=204)
+@router.delete("/{conversation_id}", status_code=204)
 async def delete_conversation(
         conversation_id: str,
         current_user: CurrentUserDep,

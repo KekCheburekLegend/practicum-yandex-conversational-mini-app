@@ -21,6 +21,7 @@ import {
 } from '../../engines/dataExplorer';
 import type { Node, UISchema } from '../../renderer/schema';
 import type { UIAction } from '../../renderer/SchemaRenderer';
+import { parseFormulaForUi } from '../../engines/formula';
 
 export const ALL_CATEGORIES = 'Все';
 export const NO_GROUPING = 'Без группировки';
@@ -28,6 +29,7 @@ export const NO_GROUPING = 'Без группировки';
 const MAX_FILTER_OPTIONS = 99;
 const MAX_TABLE_ROWS = 1000;
 const MAX_TEXT = 10_000;
+const MAX_COLUMNS = 100;
 const TEXT_SOFT_LIMIT = 9_000;
 
 const FILTER_OPERATORS = ['eq', 'contains', 'gte', 'lte'] as const;
@@ -62,12 +64,16 @@ export type ConfigActionContext = {
   categoryColumn: string | null;
   stringColumns: readonly string[];
   numericColumns: readonly string[];
+  /** Source rows without the derived formula columns, for `add_formula`. */
+  baseRows?: readonly DataExplorerRow[];
 };
 
 export type ConfigActionResult = {
   handled: boolean;
   config: DataExplorerConfig;
   error: string | null;
+  /** Optional success message for the app to show instead of nothing. */
+  notice?: string;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -132,7 +138,7 @@ export function configFromPayload(payload: unknown): DataExplorerConfig {
     }
   }
 
-  return { filters, group_by: groupBy, what_if: whatIf };
+  return { filters, group_by: groupBy, what_if: whatIf, formulas: [] };
 }
 
 /** Extracts the original filename from a Data Explorer payload. */
@@ -150,7 +156,7 @@ export function datasetFilename(payload: unknown): string {
 
 /** Creates an empty configuration. Always returns fresh objects. */
 export function emptyConfig(): DataExplorerConfig {
-  return { filters: [], group_by: null, what_if: null };
+  return { filters: [], group_by: null, what_if: null, formulas: [] };
 }
 
 /** Deep-copies a configuration so state updates cannot mutate saved baselines. */
@@ -159,6 +165,7 @@ export function cloneConfig(config: DataExplorerConfig): DataExplorerConfig {
     filters: config.filters.map(filter => ({ ...filter })),
     group_by: config.group_by,
     what_if: config.what_if ? { ...config.what_if } : null,
+    formulas: (config.formulas ?? []).map(formula => ({ ...formula })),
   };
 }
 
@@ -182,6 +189,8 @@ function serializeConfig(config: DataExplorerConfig): string {
           value: config.what_if.value,
         }
       : null,
+    // Formulas are local-only; they still count as unsaved changes.
+    formulas: (config.formulas ?? []),
   });
 }
 
@@ -391,6 +400,34 @@ export function applyConfigAction(
       return { handled: true, config, error: null };
     case 'reset':
       return { handled: true, config: emptyConfig(), error: null };
+    case 'add_formula': {
+      const text = typeof payload.formula === 'string' ? payload.formula.trim() : '';
+      if (!text) return actionError(config, 'Введите формулу, например «total = price * qty».');
+      if ((config.formulas ?? []).some(item => item.text === text)) {
+        return actionError(config, 'Такая формула уже добавлена.');
+      }
+      const baseRows = context.baseRows ?? [];
+      const existingColumns = baseRows.length > 0
+        ? Object.keys(baseRows[0])
+        : [...context.numericColumns, ...context.stringColumns];
+      const parsed = parseFormulaForUi(text, existingColumns);
+      if (!parsed.ok) return actionError(config, parsed.error);
+      const unknown = parsed.variables.filter(name => !existingColumns.includes(name));
+      if (unknown.length > 0) {
+        return actionError(config, `Нет таких колонок: ${unknown.slice(0, 4).join(', ')}.`);
+      }
+      for (let index = 0; index < Math.min(baseRows.length, 50); index += 1) {
+        const row = baseRows[index];
+        const name = parsed.variables.find((variable) => typeof row[variable] !== 'number');
+        if (name) return actionError(config, `Колонка «${name}» не числовая.`);
+      }
+      return {
+        handled: true,
+        config: { ...config, formulas: [...(config.formulas ?? []), { name: parsed.name, text }] },
+        error: null,
+        notice: `Колонка «${parsed.name}» добавлена: ${text}`,
+      };
+    }
     default:
       return { handled: false, config, error: null };
   }
@@ -399,6 +436,10 @@ export function applyConfigAction(
 function textNode(text: string): Node {
   const clipped = text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text;
   return { component_type: 'text', props: { text: clipped } };
+}
+
+function form(label: string, action: string, nodes: Node[]): Node {
+  return { component_type: 'form', props: { label, action }, nodes };
 }
 
 function clip(value: string): string {
@@ -475,6 +516,7 @@ function filterForm(profile: ColumnProfile): Node {
           options: profile.categoryOptions,
           action: 'category',
           name: 'category',
+          value: profile.categoryOptions[0],
         },
       },
       {
@@ -484,10 +526,49 @@ function filterForm(profile: ColumnProfile): Node {
           options: [...profile.stringColumns, NO_GROUPING],
           action: 'group_by',
           name: 'group_by',
+          value: NO_GROUPING,
         },
       },
     ],
   };
+}
+
+function formulaForm(config: DataExplorerConfig): Node {
+  const nodes: Node[] = [
+    textNode(
+      'Колонка вычисляется по строке: «выручка = цена * количество». '
+      + 'Доступны + − * / ^ и скобки; sum()/avg() принимаются как обычная колонка.',
+    ),
+  ];
+  if ((config.formulas ?? []).length > 0) {
+    nodes.push(textNode(
+      `Свои колонки: ${(config.formulas ?? []).map((formula) => formula.name).join(', ')}.`,
+    ));
+  }
+  nodes.push({
+    component_type: 'input',
+    props: {
+      label: 'Формула',
+      name: 'formula',
+      type: 'text',
+      placeholder: 'total = price * qty',
+    },
+  });
+  return { component_type: 'form', props: { label: 'Новая колонка', action: 'add_formula' }, nodes };
+}
+
+function exportForm(dirty: boolean): Node {
+  return form('Экспорт и итог', 'export', [
+    textNode(dirty
+      ? 'Есть несохранённые изменения: сначала нажмите «Сохранить конфигурацию».'
+      : 'Копирует сохранённую конфигурацию и видимые строки в буфер обмена.'),
+  ]);
+}
+
+function handoffForm(): Node {
+  return form('Итог', 'handoff', [
+    textNode('Передаёт текущую конфигурацию и метрики в чат Studio.'),
+  ]);
 }
 
 function whatIfForm(config: DataExplorerConfig, profile: ColumnProfile): Node {
@@ -527,13 +608,78 @@ function resetForm(): Node {
   };
 }
 
+/**
+ * The board splits its forms by the control they belong to: the category
+ * picker sits with the filter line, the formula form under the table it
+ * extends. Each builder returns just that one form.
+ */
+export type DataExplorerPanel = 'category' | 'group-by' | 'formula' | 'what-if' | 'reset';
+
+/** The current category / grouping, so a panel opens showing what is applied. */
+function currentCategory(config: DataExplorerConfig): string | undefined {
+  return config.filters.find(
+    (item) => item.operator === 'eq' && typeof item.value === 'string',
+  )?.value as string | undefined;
+}
+
+export function buildDataExplorerPanel(
+  panel: DataExplorerPanel,
+  input: DataExplorerSchemaInput,
+  profile: ColumnProfile,
+): Node {
+  const { config } = input;
+  switch (panel) {
+    case 'category':
+      return form('Применить категорию', 'category', [
+        {
+          component_type: 'filter',
+          props: {
+            label: 'Категория',
+            options: profile.categoryOptions,
+            action: 'category',
+            name: 'category',
+            value: currentCategory(config) ?? profile.categoryOptions[0],
+          },
+        },
+      ]);
+    case 'group-by':
+      return form('Применить группировку', 'group_by', [
+        {
+          component_type: 'filter',
+          props: {
+            label: 'Группировка',
+            options: [...profile.stringColumns, NO_GROUPING],
+            action: 'group_by',
+            name: 'group_by',
+            value: config.group_by ?? NO_GROUPING,
+          },
+        },
+      ]);
+    case 'formula':
+      return formulaForm(config);
+    case 'what-if':
+      return whatIfForm(config, profile);
+    case 'reset':
+      return resetForm();
+    default:
+      return textNode('');
+  }
+}
+
 /** Builds the complete dashboard schema and its derived data. */
 export function buildDataExplorerSchema(
   input: DataExplorerSchemaInput,
 ): DataExplorerSchemaView {
   const profile = profileColumns(input.columns, input.sourceRows);
   const dashboard = computeDashboard(input.sourceRows, input.config);
-  const displayColumns = input.columns.slice(0, 100);
+  // Derived columns are appended (and capped like the source columns) so the
+  // table picks them up; `readDataset` still reports only the source schema.
+  const displayColumns = input.columns.slice(0, MAX_COLUMNS);
+  for (const formula of input.config.formulas ?? []) {
+    if (!displayColumns.includes(formula.name) && displayColumns.length < MAX_COLUMNS) {
+      displayColumns.push(formula.name);
+    }
+  }
   const table = toRendererTable(dashboard.rows.slice(0, MAX_TABLE_ROWS), displayColumns);
   const chart = toRendererChart(dashboard.aggregates);
 
@@ -542,8 +688,12 @@ export function buildDataExplorerSchema(
     summaryCard(input, profile, dashboard.aggregates),
   ];
 
-  if (input.showFilters) nodes.push(filterForm(profile));
+  if (input.showFilters) {
+    nodes.push(filterForm(profile));
+    if (profile.numericColumns.length > 0) nodes.push(formulaForm(input.config));
+  }
   if (profile.numericColumns.length > 0) nodes.push(whatIfForm(input.config, profile));
+  nodes.push(exportForm(input.dirty === true), handoffForm());
   nodes.push(resetForm());
 
   if (chart.values.length === 0) {

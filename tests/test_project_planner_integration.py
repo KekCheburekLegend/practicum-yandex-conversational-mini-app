@@ -119,6 +119,9 @@ def test_confirmation_audit_conflict_and_handoff(api):
 
     history = api.get(f"/api/v1/conversations/{conversation_id}/history")
     assert history.status_code == 200
-    studio = [item for item in history.json()["messages"] if item["role"] == "studio"]
+    studio = [
+        item for item in history.json()["messages"]
+        if item["role"] == "studio" and item["handoff_payload"] is not None
+    ]
     assert len(studio) == 1
     assert studio[0]["handoff_payload"]["app_id"] == "project-planner"

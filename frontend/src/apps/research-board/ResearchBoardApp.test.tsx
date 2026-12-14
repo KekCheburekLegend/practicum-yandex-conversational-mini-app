@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -122,33 +122,71 @@ describe('ResearchBoardApp', () => {
     return match;
   }
 
+  /** Chips live in the canvas header; the same states are also in the forms. */
+  function chip(label: string): HTMLButtonElement {
+    const match = Array.from(
+      container.querySelectorAll('[aria-label="Фильтр утверждений"] button'),
+    ).find((item) => item.textContent === label);
+    if (!match) throw new Error(`Chip ${label} not found`);
+    return match as HTMLButtonElement;
+  }
+
+  /** Export and handoff are buttons in the tools row; each opens its form. */
+  function openReport() {
+    const toggle = container.querySelector('button[aria-controls="board-report"]');
+    if (!toggle) throw new Error('Сводка доски не найдена');
+    act(() => (toggle as HTMLButtonElement).click());
+  }
+
+  it('opens a form from the tools row and edits a claim text in place', () => {
+    renderSession();
+
+    act(() => button('Добавить').click());
+    expect(container.querySelector('[data-panel="claim"]')?.textContent)
+      .toContain('Добавить утверждение');
+    act(() => button('Закрыть').click());
+
+    const text = container.querySelector('[data-status="supported"] p');
+    if (!text) throw new Error('Текст утверждения не найден');
+    act(() => (text as HTMLElement).click());
+    const editor = container.querySelector<HTMLTextAreaElement>('textarea');
+    if (!editor) throw new Error('Редактор не открылся');
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    act(() => {
+      setValue?.call(editor, 'Деревья снижают температуру на 3 градуса.');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(button('Сохранить').disabled).toBe(false);
+
+    openReport();
+    expect(container.textContent).toContain('state_version: 3');
+  });
+
   it('renders the board, toggles contradictions and filters claims', () => {
     renderSession();
 
     expect(container.textContent).toContain('Деревья и температура в городе');
-    expect(container.textContent).toContain('Статус: подтверждено');
     expect(container.textContent).toContain('Нет источника');
-    expect(container.textContent).toContain('state_version: 3');
-    expect(container.querySelector('a[href="https://example.org/study"]')).not.toBeNull();
-
-    act(() => button('Противоречия:').click());
+    expect(chip('Все').getAttribute('aria-pressed')).toBe('true');
+    act(() => button('Отчёт').click());
     expect(container.textContent).toContain('Нет открытых противоречий');
 
-    act(() => button('Противоречия:').click());
+    act(() => button('Отчёт').click());
     expect(container.textContent).not.toContain('Нет открытых противоречий');
 
-    const select = container.querySelector('select') as HTMLSelectElement;
-    act(() => {
-      select.value = 'Без источников';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(container.textContent).toContain('Текущий фильтр: Без источников');
+    act(() => chip('Без источников').click());
+    expect(chip('Без источников').getAttribute('aria-pressed')).toBe('true');
     expect(container.textContent).toContain('Содержание деревьев снизит расходы.');
+    expect(container.querySelector('[data-status="supported"]')).toBeNull();
   });
 
   it('shows the unsourced warning before calling runtime handoff', () => {
     renderSession();
 
+    act(() => button('Итог в чат').click());
     act(() => button('Вернуть итог в чат').click());
 
     expect(container.textContent).toContain('Вернуть итог с предупреждением');
@@ -186,6 +224,8 @@ describe('ResearchBoardApp', () => {
 
     renderSession();
 
+    act(() => button('Экспорт').click());
+
     await act(async () => {
       button('Экспортировать доску').click();
     });
@@ -210,6 +250,7 @@ describe('ResearchBoardApp', () => {
     vi.mocked(runtimeHandoff).mockResolvedValue({ app_id: 'research-board', result: 'ok' });
     renderSession();
 
+    act(() => button('Итог в чат').click());
     act(() => button('Вернуть итог в чат').click());
     await act(async () => {
       button('Всё равно вернуть').click();
