@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DataExplorerData, DataExplorerSession } from '../../api/types';
+import type { MiniAppSession } from '../types';
+import { DataExplorerApp } from './DataExplorerApp';
+
+vi.mock('../../api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api')>();
+  return {
+    ...actual,
+    createDataExplorerSessionFromFile: vi.fn(),
+    createDataExplorerSessionFromFixture: vi.fn(),
+    getDataExplorerSession: vi.fn(),
+    runtimeHandoff: vi.fn(),
+    saveDataExplorerConfig: vi.fn(),
+  };
+});
+
+import {
+  ApiError,
+  createDataExplorerSessionFromFixture,
+  runtimeHandoff,
+  saveDataExplorerConfig,
+} from '../../api';
+
+const session: MiniAppSession = {
+  session_id: 'session-1',
+  app_id: 'data-explorer',
+  conversation_id: 'conversation-1',
+  app_version: '1.0.0',
+  state_schema_version: '1.0',
+  state_version: 1,
+  updated_at: '2026-01-01T00:00:00Z',
+  payload: {
+    dataset: {
+      dataset_id: 'dataset-1',
+      filename: 'sales.csv',
+      sha256: 'hash',
+      s3_key: 'datasets/sales.csv',
+    },
+  },
+  ui_schema: { schema_version: '1.0', app_id: 'data-explorer', nodes: [] },
+  data: {
+    columns: ['category', 'amount', 'quantity', 'active', 'comment'],
+    rows: [
+      ['книги', 100, 2, true, 'Новинка'],
+      ['курсы', 200, 3, false, null],
+      ['книги', 300, 4, true, 'Подарок'],
+      [null, 50, 5, null, null],
+    ],
+  },
+};
+
+const savedView: DataExplorerSession = {
+  state: {
+    ...session,
+    state_version: 2,
+    payload: {
+      dataset: {
+        dataset_id: 'dataset-1',
+        filename: 'sales.csv',
+        sha256: 'hash',
+        s3_key: 'datasets/sales.csv',
+      },
+      configuration: {
+        filters: [{ column: 'category', operator: 'eq', value: 'книги' }],
+        group_by: null,
+        what_if: null,
+      },
+    },
+  },
+  data: session.data as DataExplorerData,
+  ui_schema: session.ui_schema,
+};
+
+describe('DataExplorerApp', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const onSessionChange = vi.fn();
+  const onHandoff = vi.fn();
+  const onInspect = vi.fn();
+
+  beforeEach(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    vi.clearAllMocks();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  function render() {
+    act(() => root.render(
+      <DataExplorerApp
+        appId="data-explorer"
+        conversationId="conversation-1"
+        session={session}
+        onSessionChange={onSessionChange}
+        onHandoff={onHandoff}
+        onInspect={onInspect}
+      />,
+    ));
+  }
+
+  function click(label: string) {
+    const button = [...container.querySelectorAll('button')]
+      .find(candidate => candidate.textContent === label);
+    if (!button) throw new Error(`Кнопка ${label} не найдена`);
+    act(() => button.click());
+  }
+
+  it('renders the source indicator, header and local table', () => {
+    render();
+    expect(container.textContent).toContain('Исходные данные не изменяются');
+    expect(container.textContent).toContain('sales.csv');
+    expect(container.textContent).toContain('Строк в исходных данных: 4');
+    expect(container.querySelector('table')?.textContent).toContain('книги');
+    expect(container.querySelector('button')?.textContent).toContain('Фильтры');
+  });
+
+  it('hides filters by default and updates the table without an API call', () => {
+    render();
+    expect(container.querySelectorAll('select')).toHaveLength(1);
+
+    click('Фильтры');
+    const selects = container.querySelectorAll('select');
+    expect(selects).toHaveLength(3);
+
+    act(() => {
+      const category = selects[0] as HTMLSelectElement;
+      category.value = 'книги';
+      category.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(container.textContent).toContain('Строк после фильтров: 2');
+    expect(container.textContent).toContain('Сумма amount: 400');
+    expect(saveDataExplorerConfig).not.toHaveBeenCalled();
+  });
+
+  it('saves the configuration and hands off the saved version', async () => {
+    vi.mocked(saveDataExplorerConfig).mockResolvedValue(savedView);
+    vi.mocked(runtimeHandoff).mockResolvedValue({
+      app_id: 'data-explorer',
+      session_id: 'session-1',
+      state_version: 2,
+      result: { count: 2, sums: { amount: 400 } },
+    });
+    render();
+    click('Фильтры');
+
+    act(() => {
+      const category = container.querySelectorAll('select')[0] as HTMLSelectElement;
+      category.value = 'книги';
+      category.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await act(async () => {
+      const save = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Сохранить конфигурацию');
+      save?.click();
+    });
+
+    expect(saveDataExplorerConfig).toHaveBeenCalledWith(
+      'session-1',
+      1,
+      {
+        filters: [{ column: 'category', operator: 'eq', value: 'книги' }],
+        group_by: null,
+        what_if: null,
+      },
+    );
+    expect(onSessionChange).toHaveBeenCalledWith(
+      expect.objectContaining({ session_id: 'session-1', state_version: 2 }),
+    );
+    expect(container.textContent).toContain('Конфигурация сохранена: версия 2.');
+
+    await act(async () => {
+      const handoff = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Вернуть итог в чат');
+      handoff?.click();
+    });
+
+    expect(runtimeHandoff).toHaveBeenCalledWith({
+      app_id: 'data-explorer',
+      session_id: 'session-1',
+      version: 2,
+    });
+    expect(onHandoff).toHaveBeenCalledWith(expect.objectContaining({ state_version: 2 }));
+  });
+
+  it('shows a reload prompt on a save version conflict', async () => {
+    vi.mocked(saveDataExplorerConfig).mockRejectedValue(
+      new ApiError(409, 'Конфликт версий'),
+    );
+    render();
+    click('Фильтры');
+
+    act(() => {
+      const category = container.querySelectorAll('select')[0] as HTMLSelectElement;
+      category.value = 'книги';
+      category.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await act(async () => {
+      const save = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Сохранить конфигурацию');
+      save?.click();
+    });
+
+    expect(container.textContent).toContain('Конфликт версий');
+    expect(
+      [...container.querySelectorAll('button')]
+        .some(candidate => candidate.textContent === 'Загрузить актуальную версию'),
+    ).toBe(true);
+  });
+
+  it('launches a fixture through the API and forwards the normalized session', async () => {
+    vi.mocked(createDataExplorerSessionFromFixture).mockResolvedValue(savedView);
+    act(() => root.render(
+      <DataExplorerApp
+        appId="data-explorer"
+        conversationId="conversation-1"
+        session={null}
+        onSessionChange={onSessionChange}
+        onHandoff={onHandoff}
+        onInspect={onInspect}
+      />,
+    ));
+
+    await act(async () => {
+      const fixture = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Фикстура sales.csv');
+      fixture?.click();
+    });
+
+    expect(createDataExplorerSessionFromFixture).toHaveBeenCalledWith(
+      'sales.csv',
+      'conversation-1',
+    );
+    expect(onSessionChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        app_id: 'data-explorer',
+        session_id: 'session-1',
+        data: session.data,
+      }),
+    );
+  });
+});

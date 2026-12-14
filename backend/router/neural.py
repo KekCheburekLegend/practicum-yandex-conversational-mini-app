@@ -35,6 +35,7 @@ class RagHit:
     attention_weight: float
     metadata: dict[str, Any]
 
+REQUIRED_ARTIFACTS = ("model_int8.onnx", "router_meta.json", "tokenizer.json")
 
 @dataclass
 class RouteOutcome:

@@ -1,0 +1,665 @@
+{
+  "data-explorer": {
+    "schema_version": "1.0",
+    "app_id": "data-explorer",
+    "nodes": [
+      {
+        "component_type": "text",
+        "props": {
+          "text": "Исходные данные не изменяются"
+        }
+      },
+      {
+        "component_type": "card",
+        "props": {
+          "title": "Сводка"
+        },
+        "nodes": [
+          {
+            "component_type": "text",
+            "props": {
+              "text": "Записей: 3"
+            }
+          },
+          {
+            "component_type": "text",
+            "props": {
+              "text": "Сумма amount: 600"
+            }
+          }
+        ]
+      },
+      {
+        "component_type": "chart",
+        "props": {
+          "title": "Суммы по группам",
+          "values": []
+        }
+      },
+      {
+        "component_type": "filter",
+        "props": {
+          "label": "Категория",
+          "options": [
+            "книги",
+            "курсы",
+            "Все"
+          ],
+          "action": "filter_category",
+          "name": "category"
+        }
+      },
+      {
+        "component_type": "form",
+        "props": {
+          "label": "What-if",
+          "action": "apply_what_if"
+        },
+        "nodes": [
+          {
+            "component_type": "filter",
+            "props": {
+              "label": "Множитель",
+              "options": [
+                "1.0",
+                "1.1",
+                "1.2",
+                "1.5",
+                "2.0"
+              ],
+              "action": "what_if_multiplier",
+              "name": "multiplier"
+            }
+          }
+        ]
+      },
+      {
+        "component_type": "form",
+        "props": {
+          "label": "Группировка",
+          "action": "apply_grouping"
+        },
+        "nodes": [
+          {
+            "component_type": "filter",
+            "props": {
+              "label": "Колонка",
+              "options": [
+                "category"
+              ],
+              "action": "group_by",
+              "name": "group_by"
+            }
+          }
+        ]
+      },
+      {
+        "component_type": "table",
+        "props": {
+          "columns": [
+            "category",
+            "amount"
+          ],
+          "rows": [
+            [
+              "книги",
+              "100"
+            ],
+            [
+              "курсы",
+              "200"
+            ],
+            [
+              "книги",
+              "300"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "project-planner": {
+    "schema_version": "1.0",
+    "app_id": "project-planner",
+    "nodes": [
+      {
+        "component_type": "card",
+        "props": {
+          "title": "Запуск веб-платформы v2.0"
+        },
+        "nodes": [
+          {
+            "component_type": "text",
+            "props": {
+              "text": "Длительность проекта: 12 дн."
+            }
+          },
+          {
+            "component_type": "text",
+            "props": {
+              "text": "Целевой дедлайн: день 10"
+            }
+          },
+          {
+            "component_type": "text",
+            "props": {
+              "text": "Конфликтов: 3"
+            }
+          },
+          {
+            "component_type": "filter",
+            "props": {
+              "label": "Задачи",
+              "options": [
+                "Все",
+                "Только конфликты",
+                "Критический путь"
+              ],
+              "action": "filter_tasks"
+            }
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Добавить задачу",
+              "action": "add_task"
+            },
+            "nodes": []
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Изменить задачу",
+              "action": "update_task"
+            },
+            "nodes": []
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Добавить зависимость",
+              "action": "add_dependency"
+            },
+            "nodes": []
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Задать дедлайн",
+              "action": "set_deadline"
+            },
+            "nodes": []
+          }
+        ]
+      },
+      {
+        "component_type": "card",
+        "props": {
+          "title": "Конфликты расписания"
+        },
+        "nodes": [
+          {
+            "component_type": "text",
+            "props": {
+              "text": "[WARNING] negative_gap: Отрицательный сдвиг уводит старт 'Разработка личного кабинета на React + TypeScript' раньше начала проекта (задачи: t1, t4)"
+            }
+          },
+          {
+            "component_type": "text",
+            "props": {
+              "text": "[CRITICAL] deadline_overrun: Срыв дедлайна на 2 дн. (расчётный срок 12 дн. при лимите 10 дн.) (задачи: t1, t2, t5)"
+            }
+          },
+          {
+            "component_type": "text",
+            "props": {
+              "text": "[WARNING] assignee_overload: Перегрузка исполнителя Backend: пересекаются 'Реализация авторизации и платёжного шлюза' и 'Настройка фоновых воркеров и очередей' (задачи: t2, t3)"
+            }
+          }
+        ]
+      },
+      {
+        "component_type": "graph",
+        "props": {
+          "title": "Граф зависимостей",
+          "nodes": [
+            {
+              "id": "t1",
+              "label": "Проектирование REST API и схемы БД",
+              "critical": true,
+              "conflict": true
+            },
+            {
+              "id": "t2",
+              "label": "Реализация авторизации и платёжного шлюза",
+              "critical": true,
+              "conflict": true
+            },
+            {
+              "id": "t3",
+              "label": "Настройка фоновых воркеров и очередей",
+              "critical": false,
+              "conflict": true
+            },
+            {
+              "id": "t4",
+              "label": "Разработка личного кабинета на React + TypeScript",
+              "critical": false,
+              "conflict": true
+            },
+            {
+              "id": "t5",
+              "label": "E2E тестирование и релиз веб-приложения",
+              "critical": true,
+              "conflict": true
+            }
+          ],
+          "edges": [
+            {
+              "from": "t1",
+              "to": "t2",
+              "label": "finish_to_start"
+            },
+            {
+              "from": "t1",
+              "to": "t3",
+              "label": "finish_to_start"
+            },
+            {
+              "from": "t1",
+              "to": "t4",
+              "label": "finish_to_start"
+            },
+            {
+              "from": "t2",
+              "to": "t5",
+              "label": "finish_to_start"
+            },
+            {
+              "from": "t4",
+              "to": "t5",
+              "label": "finish_to_start"
+            }
+          ]
+        }
+      },
+      {
+        "component_type": "timeline",
+        "props": {
+          "items": [
+            {
+              "date": "День 0–3",
+              "text": "Проектирование REST API и схемы БД [критическая, конфликт]"
+            },
+            {
+              "date": "День 3–9",
+              "text": "Реализация авторизации и платёжного шлюза [критическая, конфликт]"
+            },
+            {
+              "date": "День 3–7",
+              "text": "Настройка фоновых воркеров и очередей [конфликт]"
+            },
+            {
+              "date": "День 0–5",
+              "text": "Разработка личного кабинета на React + TypeScript [конфликт]"
+            },
+            {
+              "date": "День 9–12",
+              "text": "E2E тестирование и релиз веб-приложения [критическая, конфликт]"
+            }
+          ]
+        }
+      },
+      {
+        "component_type": "table",
+        "props": {
+          "columns": [
+            "ID",
+            "Задача",
+            "Исполнитель",
+            "Старт",
+            "Финиш",
+            "Резерв",
+            "Критическая"
+          ],
+          "rows": [
+            [
+              "t1",
+              "Проектирование REST API и схемы БД",
+              "Backend",
+              "0",
+              "3",
+              "0",
+              "Да"
+            ],
+            [
+              "t2",
+              "Реализация авторизации и платёжного шлюза",
+              "Backend",
+              "3",
+              "9",
+              "0",
+              "Да"
+            ],
+            [
+              "t3",
+              "Настройка фоновых воркеров и очередей",
+              "Backend",
+              "3",
+              "7",
+              "5",
+              "Нет"
+            ],
+            [
+              "t4",
+              "Разработка личного кабинета на React + TypeScript",
+              "Frontend",
+              "0",
+              "5",
+              "4",
+              "Нет"
+            ],
+            [
+              "t5",
+              "E2E тестирование и релиз веб-приложения",
+              "QA",
+              "9",
+              "12",
+              "0",
+              "Да"
+            ]
+          ]
+        }
+      },
+      {
+        "component_type": "form",
+        "props": {
+          "label": "Вернуть итог в чат",
+          "action": "handoff"
+        },
+        "nodes": []
+      },
+      {
+        "component_type": "form",
+        "props": {
+          "label": "Экспортировать план",
+          "action": "export"
+        },
+        "nodes": []
+      }
+    ]
+  },
+  "research-board": {
+    "schema_version": "1.0",
+    "app_id": "research-board",
+    "nodes": [
+      {
+        "component_type": "card",
+        "props": {
+          "title": "Деревья и температура в городе"
+        },
+        "nodes": [
+          {
+            "component_type": "text",
+            "props": {
+              "text": "Неразрешённые противоречия: 1"
+            }
+          },
+          {
+            "component_type": "filter",
+            "props": {
+              "label": "Утверждения",
+              "options": [
+                "Все",
+                "Без подтверждения",
+                "С противоречиями",
+                "Без источников"
+              ],
+              "action": "filter_claims"
+            }
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Добавить утверждение",
+              "action": "add_claim"
+            },
+            "nodes": []
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Добавить источник",
+              "action": "add_source"
+            },
+            "nodes": []
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Добавить доказательство",
+              "action": "add_evidence"
+            },
+            "nodes": []
+          },
+          {
+            "component_type": "form",
+            "props": {
+              "label": "Добавить связь",
+              "action": "add_link"
+            },
+            "nodes": []
+          }
+        ]
+      },
+      {
+        "component_type": "card",
+        "props": {
+          "title": "Утверждения"
+        },
+        "nodes": [
+          {
+            "component_type": "card",
+            "props": {
+              "title": "Деревья снижают дневную температуру на изученных улицах."
+            },
+            "nodes": [
+              {
+                "component_type": "text",
+                "props": {
+                  "text": "Подкреплено доказательствами"
+                }
+              },
+              {
+                "component_type": "card",
+                "props": {
+                  "title": "Доказательства"
+                },
+                "nodes": [
+                  {
+                    "component_type": "card",
+                    "props": {
+                      "title": "Поддерживает"
+                    },
+                    "nodes": [
+                      {
+                        "component_type": "source-link",
+                        "props": {
+                          "label": "Учебный отчёт о температуре на улицах",
+                          "href": "https://example.org/daytime"
+                        }
+                      },
+                      {
+                        "component_type": "text",
+                        "props": {
+                          "text": "На изученных улицах с деревьями было прохладнее днём."
+                        }
+                      },
+                      {
+                        "component_type": "text",
+                        "props": {
+                          "text": "Раздел 2"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "component_type": "card",
+            "props": {
+              "title": "Деревья снижают ночную температуру на всех изученных улицах."
+            },
+            "nodes": [
+              {
+                "component_type": "text",
+                "props": {
+                  "text": "Есть неразрешённое противоречие"
+                }
+              },
+              {
+                "component_type": "card",
+                "props": {
+                  "title": "Доказательства"
+                },
+                "nodes": [
+                  {
+                    "component_type": "card",
+                    "props": {
+                      "title": "Противоречит"
+                    },
+                    "nodes": [
+                      {
+                        "component_type": "source-link",
+                        "props": {
+                          "label": "Учебные измерения ночной температуры",
+                          "href": "https://example.org/nighttime"
+                        }
+                      },
+                      {
+                        "component_type": "text",
+                        "props": {
+                          "text": "На двух улицах ночная температура не отличалась от контрольной."
+                        }
+                      },
+                      {
+                        "component_type": "text",
+                        "props": {
+                          "text": "Таблица 3"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "component_type": "card",
+            "props": {
+              "title": "Содержание новых деревьев снизит расходы города."
+            },
+            "nodes": [
+              {
+                "component_type": "text",
+                "props": {
+                  "text": "Без подтверждения"
+                }
+              },
+              {
+                "component_type": "text",
+                "props": {
+                  "text": "Нет привязанных источников"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "component_type": "card",
+        "props": {
+          "title": "Источники"
+        },
+        "nodes": [
+          {
+            "component_type": "card",
+            "props": {
+              "title": "Учебный отчёт о температуре на улицах"
+            },
+            "nodes": [
+              {
+                "component_type": "source-link",
+                "props": {
+                  "label": "Учебный отчёт о температуре на улицах",
+                  "href": "https://example.org/daytime"
+                }
+              },
+              {
+                "component_type": "card",
+                "props": {
+                  "title": "Раздел 2"
+                },
+                "nodes": [
+                  {
+                    "component_type": "text",
+                    "props": {
+                      "text": "На изученных улицах с деревьями было прохладнее днём."
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "component_type": "card",
+            "props": {
+              "title": "Учебные измерения ночной температуры"
+            },
+            "nodes": [
+              {
+                "component_type": "source-link",
+                "props": {
+                  "label": "Учебные измерения ночной температуры",
+                  "href": "https://example.org/nighttime"
+                }
+              },
+              {
+                "component_type": "card",
+                "props": {
+                  "title": "Таблица 3"
+                },
+                "nodes": [
+                  {
+                    "component_type": "text",
+                    "props": {
+                      "text": "На двух улицах ночная температура не отличалась от контрольной."
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "component_type": "form",
+        "props": {
+          "label": "Вернуть итог в чат",
+          "action": "handoff"
+        },
+        "nodes": []
+      },
+      {
+        "component_type": "form",
+        "props": {
+          "label": "Экспортировать доску",
+          "action": "export"
+        },
+        "nodes": []
+      }
+    ]
+  }
+}

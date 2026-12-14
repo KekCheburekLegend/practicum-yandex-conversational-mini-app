@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import Path as FastApiPath
 from pydantic import BaseModel, Field
 
-from core.security import CurrentUserDep, verify_conversation_access
+from core.security import CurrentUserDep, ensure_conversation_access, verify_conversation_access
 from research_board.board import handoff
 from research_board.models import (
     MAX_STATE_VERSION,
@@ -36,7 +36,7 @@ def view(state: StateEnvelope, board_filter: BoardFilter = "Все") -> dict:
 @router.post("", status_code=201)
 async def launch(launch_in: Launch, store: BoardStoreDep, current_user: CurrentUserDep):
     if launch_in.conversation_id is not None:
-        await verify_conversation_access(launch_in.conversation_id, current_user, store.db)
+        await ensure_conversation_access(launch_in.conversation_id, current_user, store.db)
 
     if isinstance(launch_in.input, FixtureInput):
         fixture_path = (FIXTURES / f"{launch_in.input.fixture}.json").resolve()
