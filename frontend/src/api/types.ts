@@ -6,7 +6,12 @@
  * required; everything else is optional and should be treated defensively.
  */
 
-export type AppId = 'data-explorer' | 'project-planner' | 'research-board';
+/**
+ * Mini-app ids are open strings: the platform registry is manifest-driven, so
+ * membership is enforced at runtime by `isAppId` (frontend) and by
+ * `GET /api/v1/apps` (backend) instead of a hard-coded union.
+ */
+export type AppId = string;
 
 export type JsonObject = Record<string, unknown>;
 

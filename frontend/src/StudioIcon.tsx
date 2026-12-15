@@ -1,4 +1,4 @@
-type IconName =
+export type IconName =
   | 'chat'
   | 'settings'
   | 'plus'
@@ -68,6 +68,10 @@ const paths: Record<IconName, string> = {
   'zoom-in': 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12 5 5M8 11h6M11 8v6',
   'zoom-out': 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12 5 5M8 11h6',
 };
+
+export function appIconName(appId: string): IconName {
+  return Object.hasOwn(paths, appId) ? (appId as IconName) : 'studio';
+}
 
 export function StudioIcon({ name }: { name: IconName }) {
   return (

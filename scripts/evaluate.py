@@ -43,30 +43,16 @@ FIXTURES = ROOT / "fixtures"
 CASES = ROOT / "evaluator" / "routing_cases.json"
 ACCURACY_TARGET = 0.90
 
-ALLOWED_COMPONENTS = {
-    "text",
-    "card",
-    "table",
-    "chart",
-    "filter",
-    "input",
-    "form",
-    "timeline",
-    "graph",
-    "source-link",
+# Single source of truth: the renderer compiles its Ajv contract from the same
+# file, so the evaluator cannot accept a component the UI rejects (or vice versa).
+UI_CONTRACT = ROOT / "frontend" / "src" / "renderer" / "ui-contract.json"
+_contract = json.loads(UI_CONTRACT.read_text(encoding="utf-8"))
+ALLOWED_COMPONENTS = set(_contract["components"])
+CONTAINER_COMPONENTS = {
+    name for name, spec in _contract["components"].items() if spec.get("container")
 }
-CONTAINER_COMPONENTS = {"card", "form"}
 REQUIRED_PROPS: dict[str, tuple[str, ...]] = {
-    "text": ("text",),
-    "card": ("title",),
-    "table": ("columns", "rows"),
-    "chart": ("title", "values"),
-    "filter": ("label", "options", "action"),
-    "input": ("label", "name", "type"),
-    "form": ("label", "action"),
-    "timeline": ("items",),
-    "graph": ("nodes", "edges"),
-    "source-link": ("label", "href"),
+    name: tuple(spec["required"]) for name, spec in _contract["components"].items()
 }
 
 
@@ -388,9 +374,18 @@ def scenario_checks() -> list[Check]:
     return checks
 
 
+def contract_checks() -> list[Check]:
+    detail = (
+        f"schema_version={_contract.get('schema_version')}, "
+        f"components={len(ALLOWED_COMPONENTS)}, контейнеры={sorted(CONTAINER_COMPONENTS)}"
+    )
+    return [Check("ui contract shared with renderer", _contract.get("schema_version") == "1.0", detail)]
+
+
 def collect_checks() -> list[Check]:
     return [
         *routing_checks(),
+        *contract_checks(),
         *schema_checks(),
         *state_roundtrip_checks(),
         *scenario_checks(),

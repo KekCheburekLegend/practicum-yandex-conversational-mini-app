@@ -1,29 +1,19 @@
-import {
-  getDataExplorerSession,
-  getProjectPlannerSession,
-  getResearchBoardSession,
-} from '../api';
+import { request } from '../api';
 import type { AppId } from '../api/types';
-import { toMiniAppSession, type MiniAppSession } from './types';
+import { sessionPath } from './catalog';
+import { toMiniAppSession, type MiniAppSession, type MiniAppView } from './types';
 
-/** Loads one versioned session through the app-specific endpoint. */
+/**
+ * Loads one versioned session through its app endpoint.
+ *
+ * The path comes from the app's own config (`launchEndpoint`), so a new plugin
+ * needs no change here.
+ */
 export async function fetchMiniAppSession(
   appId: AppId,
   sessionId: string,
   conversationId: string,
 ): Promise<MiniAppSession> {
-  switch (appId) {
-    case 'data-explorer': {
-      const view = await getDataExplorerSession(sessionId);
-      return toMiniAppSession(appId, view, conversationId);
-    }
-    case 'project-planner': {
-      const view = await getProjectPlannerSession(sessionId);
-      return toMiniAppSession(appId, view, conversationId);
-    }
-    case 'research-board': {
-      const view = await getResearchBoardSession(sessionId);
-      return toMiniAppSession(appId, view, conversationId);
-    }
-  }
+  const view = await request<MiniAppView>(sessionPath(appId, sessionId));
+  return toMiniAppSession(appId, view, conversationId);
 }

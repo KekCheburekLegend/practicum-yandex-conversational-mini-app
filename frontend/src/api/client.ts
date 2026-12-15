@@ -1,3 +1,4 @@
+import { miniAppsById } from '../apps/catalog';
 import type {
   AppId,
   AppInfo,
@@ -505,14 +506,12 @@ export async function deleteConversation(id: string): Promise<void> {
 /* Session history (audit + rollback)                                        */
 /* -------------------------------------------------------------------------- */
 
-const SESSION_PATHS: Record<AppId, string> = {
-  'data-explorer': '/api/data-explorer/sessions',
-  'project-planner': '/api/project-planner/sessions',
-  'research-board': '/api/research-board/sessions',
-};
+const SESSION_PATHS = miniAppsById;
 
-function sessionPath(appId: AppId, sessionId: string): string {
-  return `${SESSION_PATHS[appId]}/${encodeURIComponent(sessionId)}`;
+function sessionPath(appId: AppId, sessionId: string) {
+  const config = SESSION_PATHS[appId];
+  if (!config) throw new Error(`Unknown mini-app: ${appId}`);
+  return `${config.launchEndpoint}/${encodeURIComponent(sessionId)}`;
 }
 
 /**

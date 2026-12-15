@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -10,7 +11,7 @@ import {
 } from 'react';
 import styles from './App.module.css';
 import { JsonTree } from './JsonTree';
-import { StudioIcon } from './StudioIcon';
+import { appIconName, StudioIcon } from './StudioIcon';
 import { AuthPanel } from './auth/AuthPanel';
 import { AppearancePanel } from './settings/AppearancePanel';
 import { useAppearance } from './settings/useAppearance';
@@ -39,7 +40,8 @@ import type {
   RouteResponse,
   User,
 } from './api/types';
-import { getMiniApp, isAppId, miniAppRegistry } from './apps/registry';
+import { DEFAULT_APP_ID, getMiniApp, isAppId, miniAppRegistry } from './apps/registry';
+import { miniAppConfigs } from './apps/catalog';
 import { fetchMiniAppSession } from './apps/sessions';
 import { AgentRunCard, type AgentRun } from './apps/AgentRunCard';
 import {
@@ -147,12 +149,6 @@ const CONVERSATION_GROUPS: Record<ConversationGroupKey, string> = {
   earlier: 'Ранее',
 };
 
-const VIEW_LABELS: Record<AppId, { primary: string; alternate: string }> = {
-  'project-planner': { primary: 'План', alternate: 'Граф' },
-  'research-board': { primary: 'Доска', alternate: 'Граф' },
-  'data-explorer': { primary: 'Таблица', alternate: 'График' },
-};
-
 // The switch glyph has no reliable monospace coverage on Windows, where the
 // status bar and <kbd> hints render with a monospace stack.
 const INSPECT_HINT = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -167,26 +163,11 @@ type QuickStart = {
   blurb: string;
 };
 
-const QUICK_STARTS: QuickStart[] = [
-  {
-    appId: 'data-explorer',
-    title: 'Разобрать данные',
-    prompt: 'Покажи продажи и помоги сравнить сценарии',
-    blurb: 'Загрузите таблицу, настройте фильтры и сравните сценарии',
-  },
-  {
-    appId: 'project-planner',
-    title: 'Спланировать проект',
-    prompt: 'Помоги составить план проекта и проверить зависимости',
-    blurb: 'Задачи, сроки, зависимости и дедлайны',
-  },
-  {
-    appId: 'research-board',
-    title: 'Проверить исследование',
-    prompt: 'Помоги проверить утверждения и собрать источники',
-    blurb: 'Утверждения, источники и противоречия',
-  },
-];
+// Cards come from each app's own config: a new plugin gets a first-run card
+// without touching the shell.
+const QUICK_STARTS: QuickStart[] = miniAppConfigs.flatMap((config) =>
+  config.quickStart ? [{ appId: config.appId, ...config.quickStart }] : [],
+);
 
 function newConversation(): ConversationView {
   return {
@@ -746,7 +727,7 @@ export function App() {
   const [conversations, setConversations] = useState<ConversationView[]>(() => [newConversation()]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [activeApp, setActiveApp] = useState<AppId>('data-explorer');
+  const [activeApp, setActiveApp] = useState<AppId>(DEFAULT_APP_ID);
   const [authAttempt, setAuthAttempt] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -804,7 +785,7 @@ export function App() {
   const latestRoute = [...conversation.messages].reverse().find((message) => message.route)?.route ?? null;
   const activeInspect = inspectByApp[activeApp];
   const activeStatus = statusByApp[activeApp];
-  const viewLabels = VIEW_LABELS[activeApp];
+  const viewLabels = application.views;
   const groups = groupConversations(conversations);
   const displayName = user?.display_name || user?.username || 'Local workspace';
   const signedOut = connection === 'unauthenticated';
@@ -817,7 +798,7 @@ export function App() {
     setConversations([newConversation()]);
     setActiveId(null);
     setDraft('');
-    setActiveApp('data-explorer');
+    setActiveApp(DEFAULT_APP_ID);
     setCanvasMode('primary');
     setCanvasZoom(1);
     setCommand(null);
@@ -1928,7 +1909,7 @@ export function App() {
                     aria-pressed={item.appId === activeApp}
                     onClick={() => openApp(item.appId)}
                   >
-                    <StudioIcon name={item.appId} />
+                    <StudioIcon name={appIconName(item.appId)} />
                     {item.name}
                   </button>
                 ))}
@@ -2004,19 +1985,27 @@ export function App() {
                       ? <div className={styles.canvasNotice} role="status">Загружаю сессию {application.name}…</div>
                       : (
                         <>
-                          <ApplicationComponent
-                            key={`${conversation.id}:${activeApp}:${sessionRef?.session_id ?? 'new'}`}
-                            appId={activeApp}
-                            conversationId={conversation.remoteId ?? conversation.id}
-                            session={activeSession}
-                            displayMode={canvasMode}
-                            command={command}
-                            onStatus={handleStatus}
-                            onReviewRequest={handleReviewRequest}
-                            onSessionChange={handleSessionChange}
-                            onHandoff={(result) => void handleHandoff(result)}
-                            onInspect={handleInspect}
-                          />
+                          <Suspense
+                            fallback={(
+                              <div className={styles.canvasNotice} role="status">
+                                Загружаю приложение {application.name}…
+                              </div>
+                            )}
+                          >
+                            <ApplicationComponent
+                              key={`${conversation.id}:${activeApp}:${sessionRef?.session_id ?? 'new'}`}
+                              appId={activeApp}
+                              conversationId={conversation.remoteId ?? conversation.id}
+                              session={activeSession}
+                              displayMode={canvasMode}
+                              command={command}
+                              onStatus={handleStatus}
+                              onReviewRequest={handleReviewRequest}
+                              onSessionChange={handleSessionChange}
+                              onHandoff={(result) => void handleHandoff(result)}
+                              onInspect={handleInspect}
+                            />
+                          </Suspense>
                           {sessionError && (
                             <div className={styles.canvasNotice} role="alert">
                               Не удалось загрузить сессию: {sessionError}
@@ -2112,7 +2101,7 @@ export function App() {
                           onClick={() => applyQuickStart(start)}
                           title="Подставить запрос в поле ввода"
                         >
-                          <span className={styles.suggestionIcon}><StudioIcon name={start.appId} /></span>
+                          <span className={styles.suggestionIcon}><StudioIcon name={appIconName(start.appId)} /></span>
                           <span className={styles.actionCardBody}>
                             <strong>{start.title}</strong>
                             <span className={styles.actionCardBlurb}>{start.blurb}</span>

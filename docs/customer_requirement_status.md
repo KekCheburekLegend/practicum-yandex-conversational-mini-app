@@ -3,9 +3,10 @@
 Сверка `docs/customer_requirement.md` с текущим репозиторием. Дата: 2026-12-15.
 
 Короткий вывод: **платформенный минимум MVP и три обязательных mini-app
-реализованы**. Открыты только два stretch-приложения (Decision Matrix и
-Learning Map); они не входят в критерии приёмки MVP, но перечислены в
-«Результате (продукте)».
+реализованы**. Decision Matrix и Learning Map — stretch-приложения из
+«Результата (продукте)» — по решению команды удалены из кодовой базы и не
+входят в объём MVP: их manifest, заготовки и endpoint `/prepared` больше не
+существуют.
 
 ## Платформенный минимум
 
@@ -27,12 +28,10 @@ Learning Map); они не входят в критерии приёмки MVP, 
 | Project Planner | Готово | Timeline и dependency graph, перетаскивание, критический путь, 3 размеченных конфликта, confirmation gate, audit, handoff |
 | Data Explorer | Готово | CSV/JSON, фильтры, группировка, вычисляемые колонки, what-if, графики, экспорт с подтверждением, handoff |
 
-## Stretch mini-app
-
-| Приложение | Статус | Комментарий |
-| --- | --- | --- |
-| Decision Matrix | **Не реализовано** | Нужен manifest, registry entry, schema/движок весов и экран. В критерии приёмки MVP не входит. |
-| Learning Map | **Не реализовано** | Нужен разбор документа, карта понятий, карточки и quiz со ссылками на фрагменты. В критерии приёмки MVP не входит. |
+Stretch-приложения Decision Matrix и Learning Map удалены из репозитория
+вместе с платформенной заготовкой `/prepared`. Платформа расширяется без
+правок ядра: `backend/<app>/plugin.py` и `frontend/src/apps/<app>/app.config.ts`
+(см. `docs/extending-mini-apps.md`).
 
 ## Критерии приёмки
 
@@ -42,7 +41,7 @@ Learning Map); они не входят в критерии приёмки MVP, 
 | ≥ 90 размеченных запросов, ≥ 90% accuracy | Готово по корпусу | `evaluator/routing_cases.json`: 96 decisive + 10 safety; `tests/test_router.py` — 32 запроса на приложение; `scripts/evaluate.py` считает accuracy |
 | Неизвестный запрос не запускает изменяющую операцию | Готово | safety-кейсы в evaluator, `manual_selection`/`chat` |
 | Renderer принимает только versioned schema и отклоняет невалидные props | Готово | Ajv-валидация в `frontend/src/renderer/schema.ts`, тесты renderer |
-| Два E2E-сценария на каждое приложение | Готово как ручной чек-лист | `docs/mvp-runbook.md`, раздел «Приёмочные E2E-сценарии»; автоматизированы частично (backend/frontend тесты + evaluator) |
+| Два E2E-сценария на каждое приложение | Готово | `tests/test_runtime_integration.py` (route → launch → изменение → handoff → история для каждого приложения), `tests/test_chat_context.py`, `tests/test_plugins.py`; ручной визуальный чек-лист остаётся в `docs/mvp-runbook.md` |
 | Planner пересчитывает ≥ 3 размеченных конфликта | Готово | `deadline-conflict`, `cycle-conflict`, `overlap-conflict` + `.expected.json`, `docs/project-planner-fixtures.md` |
 | Data Explorer воспроизводимо применяет фильтр и what-if | Готово | `tests/test_data_explorer.py`, `frontend/src/apps/data-explorer/schema.test.ts` |
 | Research Board выявляет утверждение без evidence | Готово | `assessBoard`, фильтр «Без источников», `tests/test_research_board.py` |
@@ -52,15 +51,15 @@ Learning Map); они не входят в критерии приёмки MVP, 
 
 ## Что осталось сделать
 
-1. **Decision Matrix** — stretch-app: manifest, registry, движок весов и
-   чувствительности, история изменений, handoff.
-2. **Learning Map** — stretch-app: загрузка учебного документа, карта понятий,
-   карточки и quiz с привязкой к фрагментам.
-3. **Автоматизировать два E2E-сценария на приложение** (сейчас они описаны как
-   ручной чек-лист; backend/frontend тесты покрывают отдельные шаги).
-4. **Прогнать evaluator в чистом окружении** (`python scripts/evaluate.py`) —
-   локально не хватало `pydantic`; в CI шаг добавлен и использует
-   `requirements-dev.txt`.
+Открытых пунктов по критериям приёмки MVP нет. Дальнейшие шаги продуктового
+развития (не блокируют приёмку):
+
+1. **Новые mini-app** — добавляются через `backend/<app>/plugin.py` и
+   `frontend/src/apps/<app>/`, без правок `main.py`, `registry.ts` и `App.tsx`
+   (`docs/extending-mini-apps.md`).
+2. **Горизонтальное масштабирование rate limit** — текущий лимит
+   `AI_RATE_LIMIT_PER_MINUTE` хранится в памяти воркера; для нескольких
+   инстансов нужен Redis за тем же интерфейсом `enforce_ai_rate_limit`.
 
 ## Изменения интерфейса в этой итерации
 

@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import uiContract from './ui-contract.json';
 
 export type Node =
   | { component_type: 'text'; props: { text: string } }
@@ -80,28 +81,35 @@ const primitives = {
     edges: { type: 'array', maxItems: 100, items: graphEdge } },
   'source-link': { label: text, href: { type: 'string', maxLength: 2000, format: 'safe-url' } },
 };
-const optionalProps: Record<string, readonly string[]> = {
-  graph: ['title'],
-  input: ['placeholder', 'value', 'min', 'max', 'step', 'required'],
-  filter: ['value'],
-};
+type PrimitiveContract = { required: string[]; container: boolean };
+const componentContract = uiContract.components as Record<string, PrimitiveContract>;
+
+/**
+ * The machine-readable part of the renderer contract. `scripts/evaluate.py`
+ * reads the same `ui-contract.json`, so the evaluator cannot drift from the
+ * renderer when a primitive or a required prop changes.
+ */
+export const rendererContract = componentContract;
+export const rendererPrimitives = primitives;
+
 const contract = {
   type: 'object', additionalProperties: false,
   required: ['schema_version', 'app_id', 'nodes'],
   properties: { schema_version: { const: '1.0' }, app_id: identifier, nodes: children },
   $defs: { node: { oneOf: Object.entries(primitives).map(([name, properties]) => {
-    const container = name === 'card' || name === 'form';
+    const spec = componentContract[name];
+    if (!spec) throw new Error(`ui-contract.json is missing component ${name}`);
     return {
       type: 'object', additionalProperties: false,
-      required: container ? ['component_type', 'props', 'nodes'] : ['component_type', 'props'],
+      required: spec.container ? ['component_type', 'props', 'nodes'] : ['component_type', 'props'],
       properties: {
         component_type: { const: name },
         props: { type: 'object', additionalProperties: false,
-          required: Object.keys(properties).filter(key => !optionalProps[name]?.includes(key)),
+          required: [...spec.required],
           properties: name === 'filter'
             ? { ...properties, value: { type: 'string', minLength: 1, maxLength: 200 }, name: identifier }
             : properties },
-        ...(container ? { nodes: children } : {}),
+        ...(spec.container ? { nodes: children } : {}),
       },
     };
   }) } },

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
+from core.rate_limit import enforce_ai_rate_limit
 from core.security import CurrentUserDep
 from models.tables import AppSession
 from registry.actions import build_agent_manifest
@@ -241,6 +242,8 @@ async def collaborate_with_agent(
             reply_text="Режим ИИ-агента отключён в настройках сервера.",
             state_version=body.expected_version,
         )
+
+    enforce_ai_rate_limit(current_user)
 
     manifest_model = registry.get(body.app_id)
     if manifest_model is None:

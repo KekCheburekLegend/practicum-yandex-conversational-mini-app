@@ -22,19 +22,17 @@ from api.agents import router as agents_router
 from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
+from core.rate_limit import enforce_ai_rate_limit
 from core.security import CurrentUserDep, verify_conversation_access
-from explorer.app import router as explorer_router
-from explorer.storage import ExplorerStore
 from models.tables import Conversation, Dataset, Message, RouteTrace, User
-from project_planner.app import router as planner_router
-from project_planner.planner import InvalidAction as PlannerInvalidAction
-from project_planner.storage import Conflict as PlannerConflict, NotFound as PlannerNotFound
-from project_planner.storage import PlanStore
 from registry.app import router as registry_router
-from research_board.app import router as board_router
-from research_board.board import InvalidAction as BoardInvalidAction
-from research_board.storage import BoardStore
-from research_board.storage import Conflict as BoardConflict, NotFound as BoardNotFound
+from registry.plugins import (
+    active_plugins,
+    app_titles,
+    error_groups,
+    launch_endpoints,
+    store_classes,
+)
 from router.factory import build_router
 from router.neural import OnnxE5Router, RouterDep
 from runtime.app import router as runtime_router
@@ -121,11 +119,12 @@ class ChatRouteRequest(BaseModel):
     context: ChatAppContext | None = None
 
 
-APP_TITLES = {
-    "data-explorer": "Data Explorer",
-    "research-board": "Research Board",
-    "project-planner": "Project Planner",
-}
+# App-specific wiring comes from plugins: adding a mini-app does not edit this
+# module. Discovery validates every manifest at startup.
+APP_PLUGINS = active_plugins()
+APP_TITLES = app_titles()
+MINI_APP_STORES = store_classes()
+LAUNCH_ENDPOINTS = launch_endpoints()
 
 CHAT_FALLBACK = (
     "Я — Studio, точка входа в Research Board, Project Planner и Data Explorer. "
@@ -154,12 +153,6 @@ def apply_trace(trace: RouteTrace, outcome, latency_ms: float) -> None:
     trace.latency_ms = latency_ms
 
 
-MINI_APP_STORES = {
-    "data-explorer": ExplorerStore,
-    "project-planner": PlanStore,
-    "research-board": BoardStore,
-}
-# Budgets keep one chat turn (and the prompt it builds) inside a sane size.
 MINI_APP_CONTEXT_MAX_CHARS = 5_000
 ATTACHMENT_TEXT_BUDGET = 24_000
 
@@ -357,13 +350,7 @@ async def route_chat_message(
         current_user: CurrentUserDep,
         ai_service: AIServiceDep,
 ):
-    launch_endpoints = {
-        "data-explorer": "/api/data-explorer/sessions",
-        "research-board": "/api/research-board/sessions",
-        "project-planner": "/api/project-planner/sessions",
-    }
-
-    if payload.manual_app_id and payload.manual_app_id not in launch_endpoints:
+    if payload.manual_app_id and payload.manual_app_id not in LAUNCH_ENDPOINTS:
         raise HTTPException(status_code=422, detail=f"Неизвестный manual_app_id: '{payload.manual_app_id}'")
 
     t0 = time.perf_counter()
@@ -486,6 +473,7 @@ async def route_chat_message(
         answer_needed and ai_service is not None and ai_service.enabled
     )
     if wants_answer:
+        enforce_ai_rate_limit(current_user)
         answer = await general_chat_answer(
             ai_service,
             payload.query,
@@ -508,7 +496,7 @@ async def route_chat_message(
         "status": outcome.status,
         "app_id": outcome.app_id,
         "candidates": outcome.candidates,
-        "launch_endpoint": launch_endpoints.get(outcome.app_id) if outcome.app_id else None,
+        "launch_endpoint": LAUNCH_ENDPOINTS.get(outcome.app_id) if outcome.app_id else None,
         "answer": answer,
         "inspect": {
             "model": outcome.model_version,
@@ -543,28 +531,33 @@ async def get_inspect_trace(
 app.include_router(auth_router)
 app.include_router(agents_router)
 app.include_router(registry_router)
-app.include_router(planner_router)
-app.include_router(explorer_router)
-app.include_router(board_router)
 app.include_router(runtime_router)
 app.include_router(conversations_router)
 
+# Each mini-app contributes its own HTTP router through its plugin module.
+for plugin in APP_PLUGINS:
+    app.include_router(plugin.router)
 
-@app.exception_handler(PlannerNotFound)
-@app.exception_handler(BoardNotFound)
+ERROR_CLASSES = error_groups()
+
+
 @app.exception_handler(StoreNotFound)
 async def not_found_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=404)
 
 
-@app.exception_handler(PlannerConflict)
-@app.exception_handler(BoardConflict)
 @app.exception_handler(StoreConflict)
 async def conflict_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
-@app.exception_handler(PlannerInvalidAction)
-@app.exception_handler(BoardInvalidAction)
 async def invalid_action_handler(_, exc: Exception):
     return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
+for exc_type in ERROR_CLASSES["not_found"]:
+    app.add_exception_handler(exc_type, not_found_handler)
+for exc_type in ERROR_CLASSES["conflict"]:
+    app.add_exception_handler(exc_type, conflict_handler)
+for exc_type in ERROR_CLASSES["invalid_action"]:
+    app.add_exception_handler(exc_type, invalid_action_handler)

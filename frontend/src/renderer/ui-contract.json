@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "components": {
+    "text": { "required": ["text"], "container": false },
+    "card": { "required": ["title"], "container": true },
+    "table": { "required": ["columns", "rows"], "container": false },
+    "chart": { "required": ["title", "values"], "container": false },
+    "filter": { "required": ["label", "options", "action"], "container": false },
+    "input": { "required": ["label", "name", "type"], "container": false },
+    "form": { "required": ["label", "action"], "container": true },
+    "timeline": { "required": ["items"], "container": false },
+    "graph": { "required": ["nodes", "edges"], "container": false },
+    "source-link": { "required": ["label", "href"], "container": false }
+  }
+}

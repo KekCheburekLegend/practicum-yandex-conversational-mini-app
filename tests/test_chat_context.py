@@ -1,0 +1,183 @@
+"""Chat turn with an open mini-app session and attachments.
+
+This is the automated version of the "long AI call with context" checklist item:
+the route handler resolves the app state from the database, wraps it and the
+attachments as data, waits for a slow provider, persists the answer and leaves
+the session usable for the next turn.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from backend import main
+from core.database import Base
+from core.rate_limit import ai_limiter
+from models.tables import AppSession, Conversation, Message, StateVersion, User
+from router.neural import RouteOutcome
+from runtime.conversations import get_history
+from services.ai_client import AIConfig, AIService
+
+
+class MatchedRouter:
+    def route(self, query: str, has_dataset: bool = False) -> RouteOutcome:
+        return RouteOutcome(
+            model_version="test-router",
+            status="matched",
+            app_id="data-explorer",
+            candidates=["data-explorer"],
+            confidence=1.0,
+            scores={"data-explorer": 1.0},
+            reason="test match",
+        )
+
+
+class SlowCompletions:
+    def __init__(self) -> None:
+        self.payload: dict | None = None
+
+    async def create(self, **payload):
+        self.payload = payload
+        # Model a provider call that is slow enough for request teardown to race
+        # with it if the handler used one long-lived DB session for auth.
+        await asyncio.sleep(0.05)
+        message = SimpleNamespace(content="Итог по данным и вложению.", tool_calls=[])
+        choice = SimpleNamespace(message=message, finish_reason="stop")
+        return SimpleNamespace(choices=[choice], model="fake-model", usage=None)
+
+
+class SlowClient:
+    def __init__(self) -> None:
+        self.completions = SlowCompletions()
+        self.chat = SimpleNamespace(completions=self.completions)
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_chat_turn_uses_open_session_and_attachments():
+    async def scenario() -> None:
+        engine = create_async_engine(
+            "sqlite+aiosqlite://",
+            poolclass=StaticPool,
+            connect_args={"check_same_thread": False},
+        )
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        original = main.AsyncSessionLocal
+        main.AsyncSessionLocal = session_factory
+        client = SlowClient()
+        ai_service = AIService(
+            AIConfig(enabled=True, api_key="sk-test"),
+            client=client,
+        )
+        ai_limiter.reset()
+
+        try:
+            async with session_factory() as db:
+                user = User(
+                    id="user-context",
+                    username="context",
+                    display_name="Context Tester",
+                    role="student",
+                    created_at=datetime.now(UTC),
+                )
+                conversation = Conversation(
+                    id="conversation-context",
+                    user_id=user.id,
+                    title="Проверка контекста",
+                )
+                db.add_all([user, conversation])
+                db.add(
+                    AppSession(
+                        id="session-context",
+                        conversation_id=conversation.id,
+                        app_id="data-explorer",
+                        app_version="1.0.0",
+                        state_schema_version="1.0",
+                        algorithm_version="1.0.0",
+                        current_version=1,
+                    )
+                )
+                db.add(
+                    StateVersion(
+                        app_session_id="session-context",
+                        state_version=1,
+                        action_name="init",
+                        payload={
+                            "configuration": {"filters": [], "group_by": None},
+                            "aggregates": {"count": 2, "sums": {"amount": 440}},
+                        },
+                        ui_schema={"schema_version": "1.0", "app_id": "data-explorer", "nodes": []},
+                    )
+                )
+                await db.commit()
+
+            response = await main.route_chat_message(
+                main.ChatRouteRequest(
+                    query="Что изменилось в данных?",
+                    conversation_id="conversation-context",
+                    context=main.ChatAppContext(
+                        app_id="data-explorer",
+                        session_id="session-context",
+                        state_version=1,
+                    ),
+                    attachments=[
+                        main.ChatAttachment(name="notes.txt", text="важное наблюдение"),
+                    ],
+                ),
+                MatchedRouter(),
+                user,
+                ai_service,
+            )
+
+            assert response["status"] == "matched"
+            assert response["app_id"] == "data-explorer"
+            assert response["answer"] == "Итог по данным и вложению."
+
+            payload = client.completions.payload
+            assert payload is not None
+            system_text = "\n".join(
+                str(item["content"]) for item in payload["messages"] if item["role"] == "system"
+            )
+            # The open session was resolved server-side and marked as data.
+            assert "Пользователь смотрит mini-app «Data Explorer»" in system_text
+            assert "версии 1" in system_text
+            assert '"count": 2' in system_text
+            user_text = payload["messages"][-1]["content"]
+            assert "Что изменилось в данных?" in user_text
+            assert "--- notes.txt ---" in user_text
+            assert "важное наблюдение" in user_text
+
+            async with session_factory() as db:
+                history = await get_history("conversation-context", user, db)
+                studio = [item for item in history["messages"] if item["role"] == "studio"]
+                stored = await db.get(Message, response["assistant_message_id"])
+
+            assert studio[-1]["content"] == "Итог по данным и вложению."
+            assert stored is not None and stored.content == response["answer"]
+
+            # A second turn proves the connection/session survived the slow call.
+            follow_up = await main.route_chat_message(
+                main.ChatRouteRequest(
+                    query="Спасибо, что дальше?",
+                    conversation_id="conversation-context",
+                ),
+                MatchedRouter(),
+                user,
+                ai_service,
+            )
+            assert follow_up["conversation_id"] == "conversation-context"
+        finally:
+            main.AsyncSessionLocal = original
+            ai_limiter.reset()
+            await engine.dispose()
+
+    asyncio.run(scenario())

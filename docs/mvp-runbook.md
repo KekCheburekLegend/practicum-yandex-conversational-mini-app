@@ -52,7 +52,8 @@ npm run dev
 ## 4. Проверка
 
 ```powershell
-# backend unit + integration (нужен PostgreSQL)
+# backend: unit + integration (нужен PostgreSQL и aiosqlite из requirements-dev.txt)
+python -m pip install -r requirements-dev.txt
 $env:POSTGRES_HOST="127.0.0.1"
 $env:EXPLORER_INTEGRATION_TESTS="1"
 $env:PLANNER_INTEGRATION_TESTS="1"
@@ -64,11 +65,29 @@ python -m pytest -q
 cd frontend
 npm test
 npm run build
+python ../scripts/evaluate.py
 ```
 
-CI-workflow: `.github/workflows/ci.yml` (PostgreSQL service + frontend tests/build).
+CI-workflow `.github/workflows/ci.yml` запускает тот же backend-набор на
+PostgreSQL 16, evaluator и frontend-тесты/сборку. Локально полный набор
+backend-тестов (202 теста) проверен на одноразовой БД с миграциями.
 
-## 5. Ручной сценарий
+## 5. Автоматизированные E2E
+
+Приёмочные сценарии не полагаются на ручной чек-лист:
+
+| Сценарий | Тест |
+| --- | --- |
+| Chat → route → launch → изменение → handoff → история (все три приложения) | `tests/test_runtime_integration.py::test_*_handoff_persists_domain_result` |
+| Открытая сессия + вложения + долгий ответ модели, затем следующий ход | `tests/test_runtime_integration.py::test_chat_turn_resolves_open_session_and_attachments_on_a_slow_provider`, `tests/test_chat_context.py` |
+| Manual selection переиспользует исходный ход | `tests/test_chat_turn.py` |
+| Удаление диалога и монтирование `/api/v1/conversations/{id}` | `tests/test_runtime_integration.py::test_delete_conversation_removes_it` |
+| Confirmation gate, экспорт и audit | `tests/test_research_board.py::test_integrated_api_confirmation_export_and_audit`, `tests/test_project_planner_integration.py` |
+| Discovery плагинов и монтирование всех router'ов | `tests/test_plugins.py` |
+
+## 6. Ручной UI-smoke
+
+Эти шаги проверяют только визуальную часть; логика уже покрыта тестами выше.
 
 1. Открыть Chat Shell — гостевая сессия создаётся автоматически; для проверки истории можно войти под тестовым пользователем.
 2. Отправить запрос, например «Посчитать продажи» или «Спланировать релиз».
@@ -80,7 +99,7 @@ CI-workflow: `.github/workflows/ci.yml` (PostgreSQL service + frontend tests/bui
 4. Изменить состояние, вернуть итог в чат кнопкой «Вернуть итог в чат».
 5. Inspect показывает маршрут, валидацию схемы и последнее действие.
 
-## 6. Приёмочные E2E-сценарии
+## 7. Ручная визуальная проверка сценариев
 
 Каждый сценарий проходит через один runtime: запрос в чате → route → mini-app →
 изменение с подтверждением при необходимости → структурированный итог в чате.
@@ -122,7 +141,7 @@ Inspect на каждом шаге показывает route, tool arguments, �
    есть имя файла, версия, фильтры, группировка и агрегаты; экспорт снимка
    требует подтверждения.
 
-## 7. Частые проблемы
+## 8. Частые проблемы
 
 - **Долгий первый запрос к БД на Windows.** Используйте `POSTGRES_HOST=127.0.0.1`,
   чтобы не ждать IPv6-таймаут для `localhost`.

@@ -1,6 +1,6 @@
 """HTTP surface for the shared mini-app runtime."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -8,11 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
 from core.security import CurrentUserDep
+from registry.models import AppId
 from runtime.handoff import HandoffError, SessionNotFound, handoff_session
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["Runtime"])
-
-AppId = Literal["data-explorer", "project-planner", "research-board"]
 
 
 class HandoffRequest(BaseModel):
