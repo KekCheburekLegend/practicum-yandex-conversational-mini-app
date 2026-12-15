@@ -177,7 +177,9 @@
   place-items: center;
   width: 16px;
   height: 15px;
-  padding: 0;
+  /* The shell's global button padding is more specific than this class and
+     pushed the ‹/› glyph out of the 16px box. */
+  padding: 0 !important;
   color: var(--muted, #8b9298);
   background: transparent;
   border: 0;

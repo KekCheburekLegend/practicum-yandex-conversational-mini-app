@@ -115,6 +115,24 @@ export interface RouteMessageInput {
   conversation_id?: string | null;
   dataset_id?: string | null;
   manual_app_id?: AppId | string | null;
+  /**
+   * Files the user attached in the assistant. Text is extracted in the
+   * browser; the backend treats it as untrusted data and only feeds it to the
+   * model, never executing it.
+   */
+  attachments?: Array<{
+    name: string;
+    mime?: string;
+    size?: number;
+    text: string;
+  }>;
+  /** Active mini-app context so the assistant can answer about the canvas. */
+  context?: {
+    app_id?: AppId | string | null;
+    session_id?: string | null;
+    state_version?: number | null;
+    view?: string | null;
+  };
 }
 
 export interface RouteInspection {

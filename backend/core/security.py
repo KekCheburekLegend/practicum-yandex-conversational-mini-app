@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.database import get_db
+from core.database import AsyncSessionLocal
 from models.tables import Conversation, User
 
 JWT_SECRET = os.getenv("JWT_SECRET", "change-me-in-production-super-secret-key")
@@ -86,9 +86,14 @@ def decode_access_token(token: str) -> dict:
 async def get_current_user(
     cookie_token: str | None = Cookie(default=None, alias=COOKIE_NAME),
     bearer_creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Извлекает пользователя из HttpOnly cookie (или из Bearer-заголовка для Swagger/тестов)."""
+    """Извлекает пользователя из HttpOnly cookie (или из Bearer-заголовка для Swagger/тестов).
+
+    Сессия БД здесь короткая и закрывается до вызова обработчика: иначе
+    соединение остаётся в транзакции на всё время запроса, а долгий вызов ИИ
+    или загрузка файла провоцируют ``idle_in_transaction_session_timeout`` и
+    500 при закрытии сессии.
+    """
     raw_token = cookie_token or (bearer_creds.credentials if bearer_creds else None)
     if not raw_token:
         raise HTTPException(
@@ -101,8 +106,9 @@ async def get_current_user(
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Некорректный токен")
 
-    res = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
-    user = res.scalar_one_or_none()
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
+        user = res.scalar_one_or_none()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

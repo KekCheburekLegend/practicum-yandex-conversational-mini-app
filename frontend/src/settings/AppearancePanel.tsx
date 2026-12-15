@@ -33,7 +33,7 @@ export function AppearancePanel({ theme, accent, setTheme, setAccent, onReplayTo
     </form>
     <p role="status">Выбранные настройки сохраняются в этом браузере.</p>
     <div className={styles.settingsActions}>
-      <button type="button" onClick={onReplayTour}>Пройти вводный тур снова</button>
+      <button type="button" onClick={onReplayTour}>Открыть ассистента</button>
       <button onClick={onClose}>Вернуться в чат</button>
     </div>
   </section>;

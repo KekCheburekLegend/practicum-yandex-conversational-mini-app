@@ -1,0 +1,38 @@
+.card {
+  display: grid;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 9px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: 5px;
+}
+.card[data-state='failed'] { border-left-color: var(--danger); }
+.card[data-state='changed'] { border-left-color: var(--success, #4c9a6a); }
+
+.answer { margin: 0; color: var(--text); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; }
+.running { margin: 0; color: var(--muted); font-size: 10.5px; }
+.statusLine { margin: 0; color: var(--faint); font-family: var(--mono); font-size: 9px; }
+.failure { margin: 0; color: var(--danger); font-size: 10.5px; line-height: 1.5; }
+.warning { margin: 0; color: var(--warning, #c9a227); font-size: 10px; line-height: 1.5; }
+
+.diff { display: grid; gap: 4px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.diffHead { color: var(--muted); font-family: var(--mono); font-size: 9px; text-transform: uppercase; letter-spacing: .04em; }
+.diff[data-tone='warning'] .diffHead { color: var(--warning, #c9a227); }
+.diff[data-tone='danger'] .diffHead { color: var(--danger); }
+.diff ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.diff li { display: flex; flex-wrap: wrap; gap: 5px; color: var(--text); font-size: 10px; }
+.diff em { color: var(--faint); font-style: normal; }
+
+.review {
+  justify-self: start;
+  margin-top: 3px;
+  padding: 4px 8px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  border-radius: 4px;
+  font-size: 10px;
+}
+.review:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }

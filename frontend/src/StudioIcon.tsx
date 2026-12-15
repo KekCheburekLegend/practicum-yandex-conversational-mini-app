@@ -25,6 +25,7 @@ type IconName =
   | 'sparkle'
   | 'clock'
   | 'more'
+  | 'paperclip'
   | 'arrow-up-right'
   | 'fullscreen'
   | 'fullscreen-exit'
@@ -60,6 +61,7 @@ const paths: Record<IconName, string> = {
   sparkle: 'm12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z',
   clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 4v4.5l3 2',
   more: 'M12 5h.01M12 12h.01M12 19h.01',
+  paperclip: 'm21 11.5-8.5 8.5a6 6 0 0 1-8.5-8.5l8-8a4 4 0 0 1 5.7 5.7l-8 8a2 2 0 0 1-2.9-2.9l7.6-7.6',
   'arrow-up-right': 'M7 17 17 7M9 7h8v8',
   fullscreen: 'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',
   'fullscreen-exit': 'M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5',
