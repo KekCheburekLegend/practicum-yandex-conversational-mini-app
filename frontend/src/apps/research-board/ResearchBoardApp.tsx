@@ -1,11 +1,9 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from 'react';
 import {
   ApiError,
@@ -16,6 +14,7 @@ import {
   runtimeHandoff,
 } from '../../api';
 import type {
+  ResearchBoardInput,
   ResearchBoardOperation,
   ResearchBoardSession,
 } from '../../api/types';
@@ -29,6 +28,8 @@ import {
 } from '../../engines/researchBoard';
 import { SchemaRenderer, type UIAction } from '../../renderer/SchemaRenderer';
 import type { Inspection } from '../../renderer/schema';
+import { ActionsMenu } from '../ActionsMenu';
+import { FormModal } from '../FormModal';
 import { MiniAppScaffold } from '../MiniAppScaffold';
 import {
   describeError,
@@ -49,6 +50,16 @@ import { buildResearchBoardPanel, buildResearchBoardReport, type ResearchBoardPa
 import styles from './research-board.module.css';
 
 const FIXTURE = 'urban-trees' as const;
+
+/** Blank template: an empty board the user fills in from the canvas toolbar. */
+const BLANK_BOARD: Board = {
+  title: 'Новая доска',
+  claims: [],
+  sources: [],
+  evidence: [],
+  links: [],
+  resolutions: [],
+};
 
 /** Short heading over the form opened from a board button. */
 const PANEL_TITLES: Record<ResearchBoardPanel, string> = {
@@ -120,61 +131,6 @@ function confirmationTitle(operation: ResearchBoardOperation): string {
   }
 }
 
-function Modal({
-  title,
-  children,
-  actions,
-  busy,
-  onClose,
-}: {
-  title: string;
-  children: ReactNode;
-  actions: ReactNode;
-  busy: boolean;
-  onClose: () => void;
-}) {
-  const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const first = dialogRef.current?.querySelector<HTMLElement>('button, input, select');
-    first?.focus();
-    return () => previous?.focus();
-  }, []);
-
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || busy) return;
-      event.preventDefault();
-      onClose();
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [busy, onClose]);
-
-  return (
-    <div
-      className={styles.backdrop}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
-        <h2 id={titleId}>{title}</h2>
-        {children}
-        <div className={styles.dialogActions}>{actions}</div>
-      </div>
-    </div>
-  );
-}
-
 export function ResearchBoardApp(props: MiniAppProps) {
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -187,8 +143,17 @@ export function ResearchBoardApp(props: MiniAppProps) {
   const [reportOpen, setReportOpen] = useState(false);
   /** The add/edit form opened from a canvas button, rendered right above it. */
   const [panel, setPanel] = useState<ResearchBoardPanel | null>(null);
+
+  // A new form starts with a clean slate; the previous save error belongs to
+  // the form that already closed.
+  useEffect(() => {
+    if (panel) setError(null);
+  }, [panel]);
   /** Claim picked on a card: its form opens with this id (and text) filled in. */
   const [focusClaimId, setFocusClaimId] = useState<string | null>(null);
+  /** Contradiction picked in a card popover: its resolution form opens first. */
+  const [focusLinkId, setFocusLinkId] = useState<string | null>(null);
+  const [linkRelation, setLinkRelation] = useState<'supports' | 'contradicts'>('supports');
   const [draftText, setDraftText] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -248,12 +213,15 @@ export function ResearchBoardApp(props: MiniAppProps) {
       board: currentBoard,
       panel,
       focusClaimId,
+      focusLinkId,
+      linkRelation,
       draftText: panel === 'claim-edit' ? draftText : undefined,
     });
-  }, [currentBoard, panel, focusClaimId, draftText]);
+  }, [currentBoard, panel, focusClaimId, focusLinkId, linkRelation, draftText]);
 
   /** One reveal point for every button on the board: pick a form or close it. */
   const openPanel = useCallback((next: ResearchBoardPanel) => {
+    setError(null);
     setPanel((current) => (current === next ? null : next));
   }, []);
 
@@ -281,13 +249,17 @@ export function ResearchBoardApp(props: MiniAppProps) {
     [onInspect],
   );
 
-  async function launch() {
+  async function startSession(input: ResearchBoardInput, notice: (version: number) => string) {
+    if (launching) return;
     setLaunching(true);
     setLaunchError(null);
+    setError(null);
+    setConflict(null);
+    setSaveNotice(null);
     try {
       const view = await createResearchBoardSession({
         conversation_id: props.conversationId,
-        input: { kind: 'fixture', fixture: FIXTURE },
+        input,
       });
       setBoard(boardFromPayload(view.state.payload));
       setFilter('Все');
@@ -295,11 +267,27 @@ export function ResearchBoardApp(props: MiniAppProps) {
       props.onSessionChange(
         toMiniAppSession('research-board', view, props.conversationId),
       );
+      setSaveNotice(notice(view.state.state_version));
     } catch (launchFailure) {
       setLaunchError(describeError(launchFailure));
     } finally {
       setLaunching(false);
     }
+  }
+
+  async function launch() {
+    await startSession(
+      { kind: 'fixture', fixture: FIXTURE },
+      (version) => `Сессия запущена, версия ${version}.`,
+    );
+  }
+
+  /** Empty template: start from scratch instead of the demo fixture. */
+  async function launchBlank() {
+    await startSession(
+      { kind: 'structured', board: BLANK_BOARD },
+      (version) => `Пустая доска создана, версия ${version}. Добавьте утверждение или источник.`,
+    );
   }
 
   function isConflict(errorValue: unknown): boolean {
@@ -353,6 +341,9 @@ export function ResearchBoardApp(props: MiniAppProps) {
         await reloadBoard();
       } else {
         applyView(view);
+        // A form that just changed the board closes, so the updated card and
+        // its recomputed status are visible instead of the filled-in form.
+        setPanel(null);
       }
     } catch (actionError) {
       if (isConflict(actionError)) {
@@ -378,6 +369,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
       );
       applyView(view);
       setPending(null);
+      if (decision === 'approve') setPanel(null);
       if (decision === 'approve' && pending.operation.action === 'export') {
         const snapshot = extractExport(view.confirmation);
         setExportResult({
@@ -475,9 +467,31 @@ export function ResearchBoardApp(props: MiniAppProps) {
     setPanel('claim-edit');
   }
 
+  /** Card "Подтвердить"/"Оспорить": link form already points at this claim. */
+  function linkClaim(claimId: string, relation: 'supports' | 'contradicts') {
+    setFocusClaimId(claimId);
+    setFocusLinkId(null);
+    setLinkRelation(relation);
+    setPanel('link');
+  }
+
+  /** Conflict popover "Решить": resolution form already points at this link. */
+  function resolveConflict(linkId: string) {
+    setFocusLinkId(linkId);
+    setPanel('resolve');
+  }
+
   /** Canvas "add" buttons open the form that matches them. */
   function addPanel(target: ResearchBoardPanel) {
-    if (target === 'claim-edit') setDraftText('');
+    if (target === 'claim-edit') {
+      setDraftText('');
+      setFocusClaimId(null);
+    }
+    if (target === 'link') {
+      setFocusClaimId(null);
+      setFocusLinkId(null);
+    }
+    if (target === 'resolve') setFocusLinkId(null);
     openPanel(target);
   }
 
@@ -514,7 +528,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
       <MiniAppScaffold
         appId="research-board"
         title="Открыть Research Board"
-        hint="Запустите фикстуру urban-trees с утверждениями, источниками и доказательствами."
+        hint="Создайте пустую доску или запустите фикстуру urban-trees с утверждениями, источниками и доказательствами."
         session={null}
         launching={launching}
         launchError={launchError}
@@ -522,6 +536,15 @@ export function ResearchBoardApp(props: MiniAppProps) {
         onInspect={onInspect}
         launchControls={
           <div className={styles.launchControls}>
+            <button
+              type="button"
+              className={styles.launchBlank}
+              disabled={launching}
+              title="Создать доску без утверждений — наполните её сами"
+              onClick={() => void launchBlank()}
+            >
+              + Пустая доска
+            </button>
             <button type="button" disabled={launching} onClick={() => void launch()}>
               Фикстура {FIXTURE}
             </button>
@@ -581,131 +604,49 @@ export function ResearchBoardApp(props: MiniAppProps) {
         <p className={styles.error} role="alert">{handoffError}</p>
       )}
 
-      {currentBoard && assessment && (
-        <BoardCanvas
-          board={currentBoard}
-          assessment={assessment}
-          filter={filter}
-          mode={props.displayMode === 'alternate' ? 'graph' : 'kanban'}
-          onFilter={(next) => setFilter(next)}
-          onEditClaim={busy || pending ? undefined : editClaim}
-          onOpenClaimForm={busy || pending ? undefined : openClaimEditor}
-          onAdd={busy || pending ? undefined : addPanel}
-        />
-      )}
-
-      {/* The opened form sits right under the board it changes. */}
-      {panelSchema && panel && (
-        <div className={styles.formsPanel} data-panel={panel}>
-          <div className={styles.formsPanelBar}>
-            <span>{PANEL_TITLES[panel]}</span>
-            <button type="button" onClick={() => setPanel(null)}>Закрыть</button>
-          </div>
-          <SchemaRenderer
-            schema={panelSchema}
-            onAction={handleAction}
-            onInspect={handleSchemaInspection}
-          />
-        </div>
-      )}
-
+      {/* Toolbar sits above the board so its actions are visible without scrolling. */}
       <div className={styles.formsBlock}>
-        <div className={styles.toolGroups}>
-          <span className={styles.toolGroup}>
-            <span className={styles.toolGroupLabel}>Утверждения</span>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'claim'}
-              onClick={() => addPanel('claim')}
-            >
-              Добавить
-            </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'claim-edit'}
-              disabled={!currentBoard || currentBoard.claims.length === 0}
-              onClick={() => addPanel('claim-edit')}
-            >
-              Изменить
-            </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'delete-claim'}
-              disabled={!currentBoard || currentBoard.claims.length === 0}
-              onClick={() => openPanel('delete-claim')}
-            >
-              Удалить
-            </button>
-          </span>
-          <span className={styles.toolGroup}>
-            <span className={styles.toolGroupLabel}>Источники</span>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'source'}
-              onClick={() => addPanel('source')}
-            >
-              Источник
-            </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'evidence'}
-              disabled={!currentBoard || currentBoard.sources.length === 0}
-              onClick={() => addPanel('evidence')}
-            >
-              Доказательство
-            </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'link'}
-              disabled={!currentBoard
-                || currentBoard.claims.length === 0
-                || currentBoard.sources.length === 0}
-              onClick={() => addPanel('link')}
-            >
-              Связь
-            </button>
-          </span>
-          <button
-            type="button"
-            className={styles.toolButton}
-            aria-expanded={panel === 'resolve'}
-            onClick={() => addPanel('resolve')}
-          >
-            Решить спор
-          </button>
-          {currentBoard && currentBoard.links.length > 0 && (
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'delete-links'}
-              onClick={() => openPanel('delete-links')}
-            >
-              Удалить связи
-            </button>
-          )}
-          <button
-            type="button"
-            className={styles.toolButton}
-            aria-expanded={panel === 'export'}
-            onClick={() => openPanel('export')}
-          >
-            Экспорт
-          </button>
-          <button
-            type="button"
-            className={styles.toolButton}
-            aria-expanded={panel === 'handoff'}
-            onClick={() => openPanel('handoff')}
-          >
-            Итог в чат
-          </button>
-        </div>
+        <ActionsMenu
+          label="Действия"
+          align="left"
+          items={[
+            {
+              id: 'claim-edit',
+              label: 'Изменить утверждение',
+              hint: 'Откроется форма с выбором утверждения',
+              disabled: !currentBoard || currentBoard.claims.length === 0,
+              onSelect: () => addPanel('claim-edit'),
+            },
+            {
+              id: 'delete-claim',
+              label: 'Удалить утверждение',
+              hint: 'Критическая операция: потребуется подтверждение',
+              disabled: !currentBoard || currentBoard.claims.length === 0,
+              danger: true,
+              onSelect: () => openPanel('delete-claim'),
+            },
+            {
+              id: 'delete-links',
+              label: 'Удалить связи',
+              hint: 'Критическая операция: потребуется подтверждение',
+              disabled: !currentBoard || currentBoard.links.length === 0,
+              danger: true,
+              onSelect: () => openPanel('delete-links'),
+            },
+            {
+              id: 'export',
+              label: 'Экспорт доски',
+              hint: 'Критическая операция: потребуется подтверждение',
+              onSelect: () => openPanel('export'),
+            },
+            {
+              id: 'handoff',
+              label: 'Итог в чат',
+              hint: 'Вернуть сводку доски в диалог Studio',
+              onSelect: () => openPanel('handoff'),
+            },
+          ]}
+        />
         <button
           type="button"
           className={styles.formsToggle}
@@ -734,8 +675,46 @@ export function ResearchBoardApp(props: MiniAppProps) {
         </div>
       )}
 
+      {currentBoard && assessment && (
+        <BoardCanvas
+          board={currentBoard}
+          assessment={assessment}
+          filter={filter}
+          mode={props.displayMode === 'alternate' ? 'graph' : 'kanban'}
+          onFilter={(next) => setFilter(next)}
+          onEditClaim={busy || pending ? undefined : editClaim}
+          onOpenClaimForm={busy || pending ? undefined : openClaimEditor}
+          onLinkClaim={busy || pending ? undefined : linkClaim}
+          onResolveConflict={busy || pending ? undefined : resolveConflict}
+          onAdd={busy || pending ? undefined : addPanel}
+        />
+      )}
+
+      {/* Every add/edit form opens in a dialog so the board stays in place. */}
+      {panelSchema && panel && (
+        <FormModal
+          open
+          eyebrow="Research Board"
+          title={PANEL_TITLES[panel]}
+          busy={busy}
+          panel={panel}
+          error={error}
+          onClose={() => {
+            if (!busy) setPanel(null);
+          }}
+        >
+          <SchemaRenderer
+            schema={panelSchema}
+            onAction={handleAction}
+            onInspect={handleSchemaInspection}
+          />
+        </FormModal>
+      )}
+
       {pending && (
-        <Modal
+        <FormModal
+          open
+          eyebrow="Подтверждение"
           title={confirmationTitle(pending.operation)}
           busy={confirming}
           onClose={() => {
@@ -744,7 +723,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
               setConfirmError(null);
             }
           }}
-          actions={
+          footer={
             <>
               <button
                 type="button"
@@ -756,6 +735,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
               <button
                 type="button"
                 className={styles.dangerButton}
+                data-variant="danger"
                 onClick={() => void decide('approve')}
                 disabled={confirming}
               >
@@ -792,30 +772,28 @@ export function ResearchBoardApp(props: MiniAppProps) {
             </p>
           )}
           {confirmError && <p className={styles.error} role="alert">{confirmError}</p>}
-        </Modal>
+        </FormModal>
       )}
 
       {exportResult && (
-        <Modal
+        <FormModal
+          open
+          eyebrow="Research Board"
           title="Снимок экспорта"
-          busy={false}
           onClose={() => setExportResult(null)}
-          actions={
-            <button type="button" onClick={() => setExportResult(null)}>
-              Закрыть
-            </button>
-          }
         >
           <p>
             Экспорт подтверждён. Версия снимка: {exportResult.version}.
             {exportResult.usedFallback && ' Сервер не вернул отдельный снимок, показано состояние сессии.'}
           </p>
           <pre aria-label="Снимок экспорта">{jsonText(exportResult.snapshot)}</pre>
-        </Modal>
+        </FormModal>
       )}
 
       {handoffWarning && (
-        <Modal
+        <FormModal
+          open
+          eyebrow="Research Board"
           title="Вернуть итог с предупреждением"
           busy={handingOff}
           onClose={() => {
@@ -824,7 +802,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
               setHandoffError(null);
             }
           }}
-          actions={
+          footer={
             <>
               <button
                 type="button"
@@ -839,6 +817,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
               <button
                 type="button"
                 className={styles.primaryButton}
+                data-variant="primary"
                 onClick={() => void performHandoff()}
                 disabled={handingOff}
               >
@@ -857,7 +836,7 @@ export function ResearchBoardApp(props: MiniAppProps) {
             ))}
           </ul>
           {handoffError && <p className={styles.error} role="alert">{handoffError}</p>}
-        </Modal>
+        </FormModal>
       )}
     </section>
   );

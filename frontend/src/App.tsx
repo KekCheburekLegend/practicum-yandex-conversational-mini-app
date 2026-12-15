@@ -4,7 +4,9 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import styles from './App.module.css';
 import { JsonTree } from './JsonTree';
@@ -112,9 +114,9 @@ const CONVERSATION_GROUPS: Record<ConversationGroupKey, string> = {
 };
 
 const VIEW_LABELS: Record<AppId, { primary: string; alternate: string }> = {
-  'project-planner': { primary: 'Timeline', alternate: 'Graph' },
-  'research-board': { primary: 'Board', alternate: 'Graph' },
-  'data-explorer': { primary: 'Data grid', alternate: 'Chart' },
+  'project-planner': { primary: 'План', alternate: 'Граф' },
+  'research-board': { primary: 'Доска', alternate: 'Граф' },
+  'data-explorer': { primary: 'Таблица', alternate: 'График' },
 };
 
 // The switch glyph has no reliable monospace coverage on Windows, where the
@@ -136,7 +138,7 @@ const QUICK_STARTS: QuickStart[] = [
     appId: 'data-explorer',
     title: 'Разобрать данные',
     prompt: 'Покажи продажи и помоги сравнить сценарии',
-    blurb: 'CSV/JSON · фильтры, группировка, what-if',
+    blurb: 'Загрузите таблицу, настройте фильтры и сравните сценарии',
   },
   {
     appId: 'project-planner',
@@ -389,21 +391,6 @@ function formatConversationDay(isoDate: string): string {
   return new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short' }).format(date);
 }
 
-function RouteMeta({ route }: { route: RouteInfo }) {
-  const app = getMiniApp(route.appId);
-  return (
-    <div className={styles.routeMeta} aria-label="Статус маршрута">
-      <span className={styles.routeStatus}>{routeStatusLabel(route.status)}</span>
-      {app && <span>{app.name}</span>}
-      {typeof route.confidence === 'number' && (
-        <span>{Math.round(route.confidence * 100)}%</span>
-      )}
-      {typeof route.latencyMs === 'number' && <span>{route.latencyMs} мс</span>}
-      {route.traceId != null && <span>trace #{route.traceId}</span>}
-    </div>
-  );
-}
-
 /** Loads the server-side route trace so Inspect shows scores and arguments. */
 function TraceDetails({ traceId }: { traceId?: number | null }) {
   const [state, setState] = useState<{ loading: boolean; error: string | null; data: unknown }>({
@@ -464,22 +451,22 @@ function InspectorDrawer({
   const schema = inspect?.schema;
   const action = inspect?.action;
   return (
-    <aside className={styles.inspector} aria-label="Inspector">
+    <aside className={styles.inspector} aria-label="Инспектор">
       <header className={styles.drawerHeader}>
         <div>
-          <span className={styles.eyebrow}>Developer</span>
-          <h2>Inspector</h2>
+          <span className={styles.eyebrow}>Разработка</span>
+          <h2>Инспектор</h2>
         </div>
         <div className={styles.drawerHeaderActions}>
           <kbd>{INSPECT_HINT}</kbd>
-          <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Закрыть Inspector">
+          <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Закрыть инспектор">
             <StudioIcon name="close" />
           </button>
         </div>
       </header>
       <div className={styles.inspectorBody}>
         <section className={styles.inspectSection}>
-          <h3>Route</h3>
+          <h3>Маршрут</h3>
           <dl className={styles.inspectGrid}>
             <div><dt>Статус</dt><dd>{route ? routeStatusLabel(route.status) : '—'}</dd></div>
             <div><dt>Приложение</dt><dd>{appName}</dd></div>
@@ -497,14 +484,14 @@ function InspectorDrawer({
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Route trace</h3>
+          <h3>Трассировка маршрута</h3>
           <TraceDetails traceId={route?.traceId} />
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Session</h3>
+          <h3>Сессия</h3>
           <dl className={styles.inspectGrid}>
-            <div><dt>Session ID</dt><dd className={styles.mono}>{session?.session_id ?? '—'}</dd></div>
+            <div><dt>ID сессии</dt><dd className={styles.mono}>{session?.session_id ?? '—'}</dd></div>
             <div><dt>state_version</dt><dd>{session ? session.state_version : '—'}</dd></div>
             <div><dt>app_version</dt><dd>{session?.app_version ?? '—'}</dd></div>
             <div><dt>Схема</dt><dd>{schema ? (schema.valid ? 'валидна' : `ошибок: ${schema.errors.length}`) : '—'}</dd></div>
@@ -523,7 +510,7 @@ function InspectorDrawer({
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Validation</h3>
+          <h3>Проверка</h3>
           {schema ? (
             schema.valid
               ? <p className={styles.inspectOk}>Схема прошла проверку Ajv и графовых инвариантов.</p>
@@ -536,12 +523,12 @@ function InspectorDrawer({
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>AST / JSON</h3>
+          <h3>Схема / JSON</h3>
           {schema ? <JsonTree value={schema} name="inspection" /> : <p className={styles.inspectMuted}>Нет данных схемы.</p>}
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Last action</h3>
+          <h3>Последнее действие</h3>
           {action
             ? <JsonTree value={action} name="action" />
             : <p className={styles.inspectMuted}>Действия ещё не отправлялись.</p>}
@@ -726,6 +713,7 @@ export function App() {
   const [activeApp, setActiveApp] = useState<AppId>('data-explorer');
   const [authAttempt, setAuthAttempt] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(
     () => typeof window === 'undefined' || window.innerWidth > 900,
   );
@@ -758,6 +746,8 @@ export function App() {
   const endOfMessages = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const canvasViewport = useRef<HTMLDivElement>(null);
+  const moreMenu = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const commandId = useRef(0);
   const historyLoading = useRef(new Set<string>());
   const sessionLoading = useRef(new Set<string>());
@@ -785,7 +775,6 @@ export function App() {
   const activeStatus = statusByApp[activeApp];
   const viewLabels = VIEW_LABELS[activeApp];
   const groups = groupConversations(conversations);
-  const avatar = projectInitials(conversation.title);
   const displayName = user?.display_name || user?.username || 'Local workspace';
 
   useEffect(() => {
@@ -923,10 +912,24 @@ export function App() {
   }, [activeApp, remoteConversationId, sessionKey, sessionRef, sessionCache, sessionRetry]);
 
   useEffect(() => {
+    if (!moreOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      if (moreMenu.current && !moreMenu.current.contains(event.target as Node)) {
+        setMoreOpen(false);
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [moreOpen]);
+
+  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         if (document.querySelector(':popover-open')) return;
-        if (tourOpen) setTourOpen(false);
+        if (moreOpen) {
+          setMoreOpen(false);
+          moreButton.current?.focus();
+        } else if (tourOpen) setTourOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (inspectorOpen) setInspectorOpen(false);
         else if (chatOpen) setChatOpen(false);
@@ -939,7 +942,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, inspectorOpen, chatOpen, tourOpen]);
+  }, [settingsOpen, inspectorOpen, chatOpen, tourOpen, moreOpen]);
 
   async function loadHistory(target: ConversationView) {
     if (!target.remoteId || historyLoading.current.has(target.id)) return;
@@ -1352,6 +1355,48 @@ export function App() {
     setCommand({ id: commandId.current, kind });
   }
 
+  function toggleMoreMenu() {
+    setMoreOpen((value) => {
+      const next = !value;
+      if (next) {
+        requestAnimationFrame(() => {
+          moreMenu.current
+            ?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+            ?.focus();
+        });
+      }
+      return next;
+    });
+  }
+
+  function handleMoreMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(
+      moreMenu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [],
+    );
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(current + 1) % items.length].focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(current - 1 + items.length) % items.length].focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    }
+  }
+
+  /** Tabbing out of the menu should close it like any other menu button. */
+  function handleMoreMenuBlur(event: ReactFocusEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setMoreOpen(false);
+    }
+  }
+
   /**
    * Re-fetches the active session (after a rollback or external edit) and
    * pushes it into the cache the canvas reads from.
@@ -1439,10 +1484,7 @@ export function App() {
         aria-label="Диалоги"
       >
         <header className={styles.historyHeader}>
-          <div>
-            <span className={styles.eyebrow}>Conversational Mini-App Studio</span>
-            <h2 title={conversation.title}>{conversation.title}</h2>
-          </div>
+          <h2>Диалоги</h2>
           <button
             type="button"
             className={styles.iconButton}
@@ -1453,9 +1495,6 @@ export function App() {
             <StudioIcon name="plus" />
           </button>
         </header>
-        <div className={styles.historyLegend}>
-          <span>{conversations.length} диалогов</span>
-        </div>
         <nav className={styles.conversationGroups} aria-label="Список диалогов">
           {groups.map((group) => (
             <section key={group.key} className={styles.conversationGroup} aria-labelledby={`group-${group.key}`}>
@@ -1538,26 +1577,129 @@ export function App() {
           <>
             <header className={styles.projectHeader}>
               <div className={styles.projectIdentity}>
-                <span className={styles.projectAvatar}>{avatar}</span>
-                <div className={styles.projectTitles}>
-                  <div className={styles.projectTitleRow}>
-                    <h1>{conversation.title}</h1>
+                <h1 title={conversation.title}>{conversation.title}</h1>
+                {((conflicts ?? 0) > 0 || (synthesis ?? 0) > 0) && (
+                  <div className={styles.headerStats}>
+                    {typeof conflicts === 'number' && conflicts > 0 && (
+                      <span className={styles.headerChip} data-tone="danger" title="Конфликты текущего плана или доски">
+                        <span className={styles.chipDot} />
+                        {conflicts}
+                        <span className={styles.chipWord}>{conflicts === 1 ? 'конфликт' : 'конфл.'}</span>
+                      </span>
+                    )}
+                    {typeof synthesis === 'number' && synthesis > 0 && (
+                      <span className={styles.headerChip} data-tone="accent" title="Доля подтверждённых утверждений">
+                        {Math.round(synthesis)}% <span className={styles.chipWord}>подтверждено</span>
+                      </span>
+                    )}
                   </div>
-                </div>
+                )}
               </div>
               <div className={styles.headerActions}>
-                {typeof conflicts === 'number' && (
-                  <span className={styles.headerChip} data-tone={conflicts > 0 ? 'danger' : 'success'} title="Конфликты текущего плана/доски">
-                    <span className={styles.chipDot} />
-                    {conflicts}
-                    <span className={styles.chipWord}>{conflicts === 1 ? 'конфликт' : 'конфл.'}</span>
-                  </span>
-                )}
-                {typeof synthesis === 'number' && (
-                  <span className={styles.headerChip} data-tone="accent" title="Доля подтверждённых утверждений">
-                    <span className={styles.chipWord}>синтез</span> {Math.round(synthesis)}%
-                  </span>
-                )}
+                <button
+                  type="button"
+                  className={styles.companionToggle}
+                  aria-expanded={companionOpen}
+                  aria-controls="ai-companion"
+                  onClick={() => setCompanionOpen((value) => !value)}
+                  title="ИИ-компаньон: поручить задачу агенту в этой сессии"
+                >
+                  <StudioIcon name="sparkle" />
+                  <span>Компаньон</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.chatToggle}
+                  aria-expanded={chatOpen}
+                  aria-controls="studio-chat"
+                  onClick={() => setChatOpen((value) => !value)}
+                  title="Чат этого диалога: все сообщения и ответы Studio"
+                >
+                  <StudioIcon name="chat" />
+                  <span>Чат</span>
+                </button>
+                <div className={styles.moreWrap} ref={moreMenu} onBlur={handleMoreMenuBlur}>
+                  <button
+                    ref={moreButton}
+                    type="button"
+                    className={styles.iconButton}
+                    aria-haspopup="menu"
+                    aria-expanded={moreOpen}
+                    aria-controls="studio-more"
+                    aria-label="Дополнительные действия"
+                    title="Дополнительные действия"
+                    onClick={toggleMoreMenu}
+                  >
+                    <StudioIcon name="more" />
+                  </button>
+                  {moreOpen && (
+                    <div
+                      id="studio-more"
+                      className={styles.moreMenu}
+                      role="menu"
+                      aria-label="Дополнительные действия"
+                      onKeyDown={handleMoreMenuKeyDown}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setInspectorOpen(true);
+                        }}
+                      >
+                        <StudioIcon name="inspect" />
+                        <span>Инспектор</span>
+                        <kbd>{INSPECT_HINT}</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!activeSession}
+                        title={activeSession ? 'Экспортировать состояние' : 'Сначала создайте сессию mini-app'}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          dispatchCommand('export');
+                        }}
+                      >
+                        <StudioIcon name="export" />
+                        <span>Экспорт</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!activeSession}
+                        title={activeSession ? 'Сохранить состояние' : 'Сначала создайте сессию mini-app'}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          dispatchCommand('save');
+                        }}
+                      >
+                        <StudioIcon name="save" />
+                        <span>Сохранить состояние</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </header>
+
+            <div className={styles.toolbar}>
+              <nav className={styles.appTabs} aria-label="Mini-app">
+                {miniAppRegistry.map((item) => (
+                  <button
+                    key={item.appId}
+                    type="button"
+                    aria-pressed={item.appId === activeApp}
+                    onClick={() => openApp(item.appId)}
+                  >
+                    <StudioIcon name={item.appId} />
+                    {item.name}
+                  </button>
+                ))}
+              </nav>
+              <div className={styles.toolbarSpacer} />
+              {activeSession && (
                 <div
                   className={styles.viewTabs}
                   role="tablist"
@@ -1591,45 +1733,7 @@ export function App() {
                     {viewLabels.alternate}
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className={styles.chatToggle}
-                  aria-expanded={companionOpen}
-                  aria-controls="ai-companion"
-                  onClick={() => setCompanionOpen((value) => !value)}
-                  title="ИИ-компаньон: поручить задачу агенту в этой сессии"
-                >
-                  <StudioIcon name="sparkle" />
-                  Компаньон
-                </button>
-                <button
-                  type="button"
-                  className={styles.chatToggle}
-                  aria-expanded={chatOpen}
-                  aria-controls="studio-chat"
-                  onClick={() => setChatOpen((value) => !value)}
-                  title="Чат этого диалога: все сообщения и ответы Studio"
-                >
-                  <StudioIcon name="chat" />
-                  Чат
-                </button>
-              </div>
-            </header>
-
-            <div className={styles.toolbar}>
-              <nav className={styles.appTabs} aria-label="Mini-app">
-                {miniAppRegistry.map((item) => (
-                  <button
-                    key={item.appId}
-                    type="button"
-                    aria-pressed={item.appId === activeApp}
-                    onClick={() => openApp(item.appId)}
-                  >
-                    <StudioIcon name={item.appId} />
-                    {item.name}
-                  </button>
-                ))}
-              </nav>
+              )}
               {(appSessions.length > 1 || (appSessions.length > 0 && !sessionRef)) && (
                 <label className={styles.sessionPicker}>
                   <span>Сессия</span>
@@ -1647,30 +1751,6 @@ export function App() {
                   </select>
                 </label>
               )}
-              <div className={styles.toolbarActions}>
-                <button type="button" onClick={() => setInspectorOpen(true)}>
-                  <StudioIcon name="inspect" />
-                  Inspect <kbd>{INSPECT_HINT}</kbd>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => dispatchCommand('export')}
-                  disabled={!activeSession}
-                  title={activeSession ? 'Экспортировать состояние' : 'Сначала создайте сессию mini-app'}
-                >
-                  <StudioIcon name="export" />
-                  Export
-                </button>
-                <button
-                  type="button"
-                  onClick={() => dispatchCommand('save')}
-                  disabled={!activeSession}
-                  title={activeSession ? 'Сохранить состояние' : 'Сначала создайте сессию mini-app'}
-                >
-                  <StudioIcon name="save" />
-                  Save State
-                </button>
-              </div>
             </div>
 
             <div className={styles.canvasRow}>
@@ -1712,22 +1792,24 @@ export function App() {
                       )}
                 </div>
               </div>
-              <div className={styles.zoomDock} aria-label="Масштаб и навигация">
-                <button type="button" onClick={() => panCanvas(-1)} aria-label="Сдвинуть канвас влево" title="Сдвинуть влево">
-                  ‹
-                </button>
-                <button type="button" onClick={() => zoomBy(-0.05)} aria-label="Уменьшить масштаб" title="Уменьшить">
-                  <StudioIcon name="zoom-out" />
-                </button>
-                <span>{Math.round(canvasZoom * 100)}%</span>
-                <button type="button" onClick={() => zoomBy(0.05)} aria-label="Увеличить масштаб" title="Увеличить">
-                  <StudioIcon name="zoom-in" />
-                </button>
-                <button type="button" onClick={() => panCanvas(1)} aria-label="Сдвинуть канвас вправо" title="Сдвинуть вправо">
-                  ›
-                </button>
-                <button type="button" className={styles.zoomReset} onClick={resetCanvas}>Fit</button>
-              </div>
+              {activeSession && (
+                <div className={styles.zoomDock} aria-label="Масштаб и навигация">
+                  <button type="button" onClick={() => panCanvas(-1)} aria-label="Сдвинуть канвас влево" title="Сдвинуть влево">
+                    ‹
+                  </button>
+                  <button type="button" onClick={() => zoomBy(-0.05)} aria-label="Уменьшить масштаб" title="Уменьшить">
+                    <StudioIcon name="zoom-out" />
+                  </button>
+                  <span>{Math.round(canvasZoom * 100)}%</span>
+                  <button type="button" onClick={() => zoomBy(0.05)} aria-label="Увеличить масштаб" title="Увеличить">
+                    <StudioIcon name="zoom-in" />
+                  </button>
+                  <button type="button" onClick={() => panCanvas(1)} aria-label="Сдвинуть канвас вправо" title="Сдвинуть вправо">
+                    ›
+                  </button>
+                  <button type="button" className={styles.zoomReset} onClick={resetCanvas} title="Вернуть масштаб и прокрутку">Сброс</button>
+                </div>
+              )}
             </div>
             <AiCompanion
               key={companionKey}
@@ -1780,33 +1862,32 @@ export function App() {
               )}
               {conversation.messages.length === 0 && !conversation.loading && (
                 <div className={styles.welcome}>
-                  <span className={styles.eyebrow}>Новый диалог</span>
                   <h3>Что нужно сделать?</h3>
-                  <p>Напишите запрос или выберите сценарий ниже. Маршрутизатор выберет mini-app автоматически.</p>
+                  <p>Опишите задачу или начните с готового сценария. Studio сама подберёт mini-app.</p>
                   <ul className={styles.actionCards} aria-label="Быстрые сценарии">
                     {QUICK_STARTS.map((start) => (
                       <li key={start.appId} className={styles.actionCard}>
-                        <span className={styles.suggestionIcon}><StudioIcon name={start.appId} /></span>
-                        <span className={styles.actionCardBody}>
-                          <strong>{start.title}</strong>
-                          <span className={styles.actionCardBlurb}>{start.blurb}</span>
-                        </span>
-                        <span className={styles.actionCardButtons}>
-                          <button
-                            type="button"
-                            className={styles.actionPrimary}
-                            onClick={() => applyQuickStart(start)}
-                          >
-                            Заполнить запрос
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.actionSecondary}
-                            onClick={() => launchQuickStart(start)}
-                          >
-                            Открыть ↗
-                          </button>
-                        </span>
+                        <button
+                          type="button"
+                          className={styles.actionCardMain}
+                          onClick={() => applyQuickStart(start)}
+                          title="Подставить запрос в поле ввода"
+                        >
+                          <span className={styles.suggestionIcon}><StudioIcon name={start.appId} /></span>
+                          <span className={styles.actionCardBody}>
+                            <strong>{start.title}</strong>
+                            <span className={styles.actionCardBlurb}>{start.blurb}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.actionOpen}
+                          aria-label={`Открыть ${start.title} сразу`}
+                          title="Открыть mini-app сразу"
+                          onClick={() => launchQuickStart(start)}
+                        >
+                          <StudioIcon name="arrow-up-right" />
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -1822,7 +1903,6 @@ export function App() {
                     >
                       <strong>{message.role === 'user' ? 'Вы' : 'Studio'}</strong>
                       <p>{message.content}</p>
-                      {message.route && <RouteMeta route={message.route} />}
                       {app && (
                         <div className={styles.launchCard}>
                           <div>
@@ -1837,7 +1917,7 @@ export function App() {
                             className={styles.launchButton}
                             onClick={() => openApp(app.appId, message.sessionId ?? null)}
                           >
-                            Открыть mini-app ↗
+                            Открыть
                           </button>
                         </div>
                       )}

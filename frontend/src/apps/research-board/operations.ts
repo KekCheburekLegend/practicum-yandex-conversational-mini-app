@@ -162,13 +162,26 @@ export function operationFromAction(
     }
 
     case 'add_link': {
-      const fromType = text(action.payload, 'from_type');
-      if (fromType !== 'evidence' && fromType !== 'claim') {
-        throw new FormActionError('Выберите тип начала связи: evidence или claim.');
-      }
-      const fromId = required(action.payload, 'from_id', 'Укажите ID начала связи.');
+      const fromId = required(
+        action.payload,
+        'from_id',
+        'Выберите начало связи: доказательство или утверждение.',
+      );
       if (!IDENTIFIER.test(fromId)) {
         throw new FormActionError('ID начала связи может содержать только латиницу, цифры, _ и -.');
+      }
+      const reportedType = text(action.payload, 'from_type');
+      // The form picks an id; its type is inferred. Callers that still send
+      // `from_type` explicitly keep their stricter error messages.
+      const fromType = reportedType === 'evidence' || reportedType === 'claim'
+        ? reportedType
+        : evidenceExists(board, fromId)
+          ? 'evidence'
+          : claimExists(board, fromId)
+            ? 'claim'
+            : null;
+      if (!fromType) {
+        throw new FormActionError('На доске нет доказательства или утверждения с таким ID.');
       }
       const toClaimId = required(action.payload, 'to_claim_id', 'Выберите утверждение-цель.');
       if (!claimExists(board, toClaimId)) {

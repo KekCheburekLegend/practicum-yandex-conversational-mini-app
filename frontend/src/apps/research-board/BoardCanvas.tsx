@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import {
   filterClaims,
   type Board,
@@ -11,6 +11,8 @@ import {
 import { resolutionForLink } from './board';
 import styles from './board-canvas.module.css';
 import { canvasScaleOf, usePointerDrag } from '../usePointerDrag';
+import { CanvasFullscreenButton } from '../CanvasFullscreenButton';
+import { useFullscreen } from '../useFullscreen';
 
 type Props = {
   board: Board;
@@ -23,6 +25,10 @@ type Props = {
   onEditClaim?: (claimId: string, text: string) => void;
   /** "В форме" on a card: opens the full claim form with this claim filled in. */
   onOpenClaimForm?: (claimId: string, text: string) => void;
+  /** Card buttons: a new link that supports or contradicts this claim. */
+  onLinkClaim?: (claimId: string, relation: 'supports' | 'contradicts') => void;
+  /** "Решить" in the conflict popover: opens the resolution form for this link. */
+  onResolveConflict?: (linkId: string) => void;
   /** Add buttons on the canvas: each opens the matching form. */
   onAdd?: (target: BoardAddTarget) => void;
 };
@@ -170,6 +176,8 @@ function ClaimCard({
   board,
   onEdit,
   onOpenForm,
+  onLink,
+  onResolve,
 }: {
   item: ClaimAssessment;
   board: Board;
@@ -177,6 +185,10 @@ function ClaimCard({
   onEdit?: (claimId: string, text: string) => void;
   /** The full claim form, for more than the wording. */
   onOpenForm?: (claimId: string, text: string) => void;
+  /** Change what the status is computed from: add a support/contradiction link. */
+  onLink?: (claimId: string, relation: 'supports' | 'contradicts') => void;
+  /** Close an open contradiction through the resolution form. */
+  onResolve?: (linkId: string) => void;
 }) {
   const conflictId = useId();
   const supportLinks = item.evidence_links.filter((link) => link.relation === 'supports');
@@ -207,7 +219,6 @@ function ClaimCard({
       className={styles.claimCard}
       data-status={item.status}
       data-editing={editing ? 'true' : undefined}
-      onDoubleClick={onEdit ? startEditing : undefined}
     >
       <header className={styles.claimHeader}>
         <span className={styles.claimId}>{item.claim.id}</span>
@@ -253,14 +264,17 @@ function ClaimCard({
             </button>
           </div>
         </div>
-      ) : (
-        <p
+      ) : onEdit ? (
+        <button
+          type="button"
           className={styles.claimText}
-          title={onEdit ? 'Клик — редактировать текст' : undefined}
-          onClick={onEdit ? startEditing : undefined}
+          title="Клик — редактировать текст"
+          onClick={startEditing}
         >
           {item.claim.text}
-        </p>
+        </button>
+      ) : (
+        <p className={styles.claimText}>{item.claim.text}</p>
       )}
 
       <div className={styles.claimMeta}>
@@ -352,11 +366,61 @@ function ClaimCard({
                       ? `решено — ${resolution.note ?? 'без примечания'}`
                       : 'открыто'}
                   </span>
+                  {!resolved && onResolve && (
+                    <button
+                      type="button"
+                      className={styles.conflictResolve}
+                      onClick={(event) => {
+                        const popover = event.currentTarget.closest('[popover]');
+                        if (popover instanceof HTMLElement) popover.hidePopover();
+                        onResolve(link.id);
+                      }}
+                    >
+                      Решить
+                    </button>
+                  )}
                 </li>
               );
             })}
             </ul>
           </div>
+        </div>
+      )}
+      {(onLink || (openConflicts.length > 0 && onResolve)) && (
+        <div className={styles.claimActions}>
+          {onLink && (
+            <>
+              <button
+                type="button"
+                disabled={board.evidence.length === 0}
+                title={board.evidence.length === 0
+                  ? 'Сначала добавьте доказательство'
+                  : 'Связать доказательство с утверждением: статус станет «подтверждено»'}
+                onClick={() => onLink(item.claim.id, 'supports')}
+              >
+                Подтвердить
+              </button>
+              <button
+                type="button"
+                disabled={board.evidence.length === 0}
+                title={board.evidence.length === 0
+                  ? 'Сначала добавьте доказательство'
+                  : 'Связать противоречащее доказательство: статус станет «есть противоречие»'}
+                onClick={() => onLink(item.claim.id, 'contradicts')}
+              >
+                Оспорить
+              </button>
+            </>
+          )}
+          {openConflicts.length > 0 && onResolve && (
+            <button
+              type="button"
+              title="Открыть форму решения для первого открытого противоречия"
+              onClick={() => onResolve(openConflicts[0].id)}
+            >
+              Снять спор
+            </button>
+          )}
         </div>
       )}
     </article>
@@ -370,32 +434,16 @@ function Kanban({
   onFilter,
   onEditClaim,
   onOpenClaimForm,
+  onLinkClaim,
+  onResolveConflict,
   onAdd,
 }: Omit<Props, 'mode'>) {
   const visible = useMemo(() => filterClaims(assessment, filter), [assessment, filter]);
-  const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [dropColumn, setDropColumn] = useState<ClaimStatus | null>(null);
-  const columns: { status: ClaimStatus; title: string }[] = [
-    { status: 'supported', title: 'Подтверждено' },
-    { status: 'unsupported', title: 'Без источника' },
-    { status: 'disputed', title: 'Спорно' },
+  const columns: { status: ClaimStatus; title: string; hint: string }[] = [
+    { status: 'supported', title: 'Подтверждено', hint: 'есть поддерживающее доказательство' },
+    { status: 'unsupported', title: 'Без источника', hint: 'нет поддерживающих доказательств' },
+    { status: 'disputed', title: 'Спорно', hint: 'есть открытое противоречие' },
   ];
-
-  /** Native HTML5 drag across columns: the card follows the pointer and the
-      target column highlights, matching the timeline's row dragging. */
-  const dnd = (claimId: string) => ({
-    draggable: true,
-    onDragStart: (event: DragEvent<HTMLElement>) => {
-      event.dataTransfer.setData('text/plain', claimId);
-      event.dataTransfer.effectAllowed = 'move';
-      setDraggedId(claimId);
-    },
-    onDragEnd: () => {
-      setDraggedId(null);
-      setDropColumn(null);
-    },
-    'data-dragged': draggedId === claimId ? 'true' : undefined,
-  });
 
   return (
     <section className={styles.canvas} aria-label="Доска утверждений">
@@ -409,47 +457,44 @@ function Kanban({
         />
       )}
       {onFilter && <FilterChips value={filter} onChange={onFilter} />}
+      {onLinkClaim && (
+        <p className={styles.statusHint}>
+          Статус вычисляется из связей. «Подтвердить» и «Оспорить» открывают
+          форму связи с этим утверждением, «Снять спор» — форму решения
+          противоречия.
+        </p>
+      )}
 
       {visible.length === 0 ? (
-        <p className={styles.empty}>Нет утверждений для фильтра «{filter}».</p>
+        <p className={styles.empty}>
+          {board.claims.length === 0
+            ? 'Доска пуста — начните с утверждения или источника.'
+            : `Нет утверждений для фильтра «${filter}».`}
+        </p>
       ) : (
         <div className={styles.kanban}>
           {columns.map((column) => {
             const items = visible.filter((item) => item.status === column.status);
             return (
-              <div
-                key={column.status}
-                className={styles.column}
-                data-drop={dropColumn === column.status ? 'true' : undefined}
-                onDragOver={(event) => {
-                  if (!draggedId) return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                  setDropColumn(column.status);
-                }}
-                onDragLeave={() => setDropColumn((current) => (
-                  current === column.status ? null : current
-                ))}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  setDraggedId(null);
-                  setDropColumn(null);
-                }}
-              >
+              <div key={column.status} className={styles.column}>
                 <header className={styles.columnHeader}>
-                  <span className={styles.columnTitle}>{column.title}</span>
+                  <span className={styles.columnTitles}>
+                    <span className={styles.columnTitle}>{column.title}</span>
+                    <span className={styles.columnHint}>{column.hint}</span>
+                  </span>
                   <span className={styles.columnCount}>{items.length}</span>
                 </header>
                 <div className={styles.columnBody}>
                   {items.map((item) => (
-                    <div key={item.claim.id} {...dnd(item.claim.id)}>
-                      <ClaimCard
-                        item={item}
-                        board={board}
-                        onEdit={onEditClaim}
-                        onOpenForm={onOpenClaimForm}
-                      />
-                    </div>
+                    <ClaimCard
+                      key={item.claim.id}
+                      item={item}
+                      board={board}
+                      onEdit={onEditClaim}
+                      onOpenForm={onOpenClaimForm}
+                      onLink={onLinkClaim}
+                      onResolve={onResolveConflict}
+                    />
                   ))}
                   {items.length === 0 && (
                     <p className={styles.columnEmpty}>Пусто</p>
@@ -465,6 +510,7 @@ function Kanban({
 }
 
 function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEditClaim' | 'onOpenClaimForm'>) {
+  const { ref: canvasRef, isFullscreen, toggle: toggleFullscreen } = useFullscreen<HTMLElement>();
   const visibleClaims = useMemo(
     () => new Set(filterClaims(assessment, filter).map((item) => item.claim.id)),
     [assessment, filter],
@@ -482,6 +528,13 @@ function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEdi
   }, [board.evidence]);
 
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
+  /** Live offset of the node being dragged, so its edge stays attached. */
+  const [dragPreview, setDragPreview] = useState<{ key: string; dx: number; dy: number } | null>(null);
+  /** Applies the in-flight drag offset to a committed position. */
+  const placed = (key: string, position: { x: number; y: number }) =>
+    dragPreview?.key === key
+      ? { x: position.x + dragPreview.dx, y: position.y + dragPreview.dy }
+      : position;
   const sourcePositions = useMemo(
     () => new Map(board.sources.map((source, index) => [
       source.id,
@@ -501,27 +554,30 @@ function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEdi
     220,
     26 + Math.max(claims.length, board.sources.length) * 84,
   );
+  // Size from the placed nodes (including the node being dragged) so an
+  // outgoing arrowhead never falls outside the SVG and seems to vanish.
   const width = Math.max(
     baseWidth,
-    ...[...sourcePositions.values()].map((position) => position.x + 190),
-    ...[...claimPositions.values()].map((position) => position.x + 248),
+    ...[...sourcePositions.entries()].map(([id, position]) => placed(`source:${id}`, position).x + 190),
+    ...[...claimPositions.entries()].map(([id, position]) => placed(`claim:${id}`, position).x + 248),
   );
   const height = Math.max(
     baseHeight,
-    ...[...sourcePositions.values()].map((position) => position.y + 78),
-    ...[...claimPositions.values()].map((position) => position.y + 96),
+    ...[...sourcePositions.entries()].map(([id, position]) => placed(`source:${id}`, position).y + 78),
+    ...[...claimPositions.entries()].map(([id, position]) => placed(`claim:${id}`, position).y + 96),
   );
   const claimEdges = board.links.filter(
     (link) => link.relation === 'contradicts' && link.from_type === 'claim',
   );
 
   return (
-    <section className={styles.canvas} aria-label="Граф доски">
+    <section ref={canvasRef} className={styles.canvas} aria-label="Граф доски" popover="auto">
       <header className={styles.canvasHeader}>
         <div>
           <span className={styles.eyebrow}>Research Board</span>
           <h2>{board.title}</h2>
         </div>
+        <CanvasFullscreenButton active={isFullscreen} onToggle={() => void toggleFullscreen()} />
       </header>
 
       {onAdd && (
@@ -531,6 +587,12 @@ function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEdi
           canResolve={board.links.some((link) => link.relation === 'contradicts')}
           canEvidence={board.sources.length > 0}
         />
+      )}
+
+      {board.claims.length === 0 && board.sources.length === 0 && (
+        <p className={styles.empty}>
+          Доска пуста — добавьте утверждение или источник кнопками выше.
+        </p>
       )}
 
       <div className={styles.graphViewport}>
@@ -548,13 +610,15 @@ function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEdi
               </marker>
             </defs>
             {board.links.map((link) => {
-              const claimY = claimPositions.get(link.to_claim_id);
-              if (!claimY) return null;
+              const target = claimPositions.get(link.to_claim_id);
+              if (!target) return null;
+              const claimY = placed(`claim:${link.to_claim_id}`, target);
               if (link.from_type === 'evidence') {
                 const evidence = board.evidence.find((item) => item.id === link.from_id);
                 if (!evidence) return null;
-                 const source = sourcePositions.get(evidence.source_id);
-                 if (!source) return null;
+                 const sourcePosition = sourcePositions.get(evidence.source_id);
+                 if (!sourcePosition) return null;
+                 const source = placed(`source:${evidence.source_id}`, sourcePosition);
                  const x1 = source.x + 170;
                  const y1 = source.y + 24;
                  const x2 = claimY.x - 2;
@@ -576,9 +640,11 @@ function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEdi
               return null;
             })}
             {claimEdges.map((link) => {
-               const from = claimPositions.get(link.from_id);
-               const to = claimPositions.get(link.to_claim_id);
-               if (!from || !to) return null;
+               const fromRaw = claimPositions.get(link.from_id);
+               const toRaw = claimPositions.get(link.to_claim_id);
+               if (!fromRaw || !toRaw) return null;
+               const from = placed(`claim:${link.from_id}`, fromRaw);
+               const to = placed(`claim:${link.to_claim_id}`, toRaw);
                const side = from.y < to.y ? -1 : 1;
               return (
                 <path
@@ -604,6 +670,9 @@ function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEdi
                 meta={`${evidence.length} док.`}
                 left={sourcePositions.get(source.id)?.x ?? sourceX}
                 top={position.y}
+                onPreview={(delta) => setDragPreview(
+                  delta ? { key: `source:${source.id}`, dx: delta.x, dy: delta.y } : null,
+                )}
                 onMove={(nextX, nextY) => setPositions((current) => ({
                   ...current,
                   [`source:${source.id}`]: { x: nextX, y: nextY },
@@ -622,6 +691,9 @@ function Graph({ board, assessment, filter, onAdd }: Omit<Props, 'mode' | 'onEdi
                 title={claim.text}
                 left={position.x}
                 top={position.y}
+                onPreview={(delta) => setDragPreview(
+                  delta ? { key: `claim:${claim.id}`, dx: delta.x, dy: delta.y } : null,
+                )}
                 onMove={(nextX, nextY) => setPositions((current) => ({
                   ...current,
                   [`claim:${claim.id}`]: { x: nextX, y: nextY },
@@ -651,6 +723,7 @@ function BoardGraphNode({
   left,
   top,
   onMove,
+  onPreview,
 }: {
   id: string;
   kind: 'source' | 'claim';
@@ -659,16 +732,24 @@ function BoardGraphNode({
   left: number;
   top: number;
   onMove: (x: number, y: number) => void;
+  /** Reports the live drag offset so the graph can keep edges attached. */
+  onPreview?: (delta: { x: number; y: number } | null) => void;
 }) {
   const [delta, setDelta] = useState({ x: 0, y: 0 });
   const nodeRef = useRef<HTMLDivElement>(null);
   const drag = usePointerDrag({
-    onStart: () => setDelta({ x: 0, y: 0 }),
+    onStart: () => {
+      setDelta({ x: 0, y: 0 });
+      onPreview?.({ x: 0, y: 0 });
+    },
     onMove: ({ dx, dy }) => {
       const scale = canvasScaleOf(nodeRef.current);
-      setDelta({ x: dx / scale, y: dy / scale });
+      const next = { x: dx / scale, y: dy / scale };
+      setDelta(next);
+      onPreview?.(next);
     },
     onEnd: ({ dx, dy }, dragged) => {
+      onPreview?.(null);
       if (dragged) {
         const scale = canvasScaleOf(nodeRef.current);
         onMove(

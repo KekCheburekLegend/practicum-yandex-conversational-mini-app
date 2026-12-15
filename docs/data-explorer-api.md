@@ -29,7 +29,6 @@ docker compose --profile object-storage up -d --wait
 
 ## Загрузка и форматы
 
-<<<<<<< HEAD
 `POST /api/data-explorer/sessions` принимает ровно один источник данных:
 
 - multipart-поле `file` — основной контракт;
@@ -49,14 +48,6 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/ses
 Совместимая загрузка сырым телом:
 
 ```powershell
-=======
-`POST /api/data-explorer/sessions?filename=sales.csv` принимает **сырые байты файла** в теле запроса. Для доступа войдите или зарегистрируйтесь. Передайте `conversation_id` из ответа `/api/v1/chat/route`, чтобы открыть приложение в существующем диалоге. Без него сервер создаёт новый диалог для текущего пользователя.
-
-```powershell
-$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-$body = @{ username = "student1"; display_name = "Студент"; password = "secret123" } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/auth/register" -Body $body -ContentType "application/json" -WebSession $session
->>>>>>> dev
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/sessions?filename=sales.csv" -InFile "fixtures/data-explorer/sales.csv" -ContentType "application/octet-stream" -WebSession $session
 ```
 
@@ -102,4 +93,4 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/data-explorer/ses
 - Исходные байты и разобранные данные хранятся в общей таблице PostgreSQL `datasets`, сессии и версии — в `app_sessions` и `state_versions`. Старые локальные SQLite-файлы не импортируются автоматически.
 - `ui_schema` следует предварительному контракту с `schema_version`, `app_id`, `nodes` и шестью разрешёнными компонентами; его модель Pydantic проверяет типы и поля. Общая JSON Schema/Ajv-схема renderer ещё не утверждена, совместимость с ней предстоит проверить при интеграции.
 - Handoff возвращает данные через API. Запись результата в историю Chat Shell относится к общему Runtime по issue #22. Все ручки проверяют текущего пользователя и доступ к диалогу.
-- Выгрузка исходного файла, экспорт и массовые изменения не реализованы. После изменения версии алгоритма или формата состояния необходима явная миграция: модуль откажет в изменении старой сессии, но сохранённые версии остаются доступны для чтения.
+- Экспорт снимка (JSON с конфигурацией, агрегатами и строками) выполняет клиент после подтверждения в диалоге и не меняет сохранённую версию. Выгрузка исходного файла и массовые изменения на сервере не реализованы. После изменения версии алгоритма или формата состояния необходима явная миграция: модуль откажет в изменении старой сессии, но сохранённые версии остаются доступны для чтения.

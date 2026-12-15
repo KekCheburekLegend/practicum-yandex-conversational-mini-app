@@ -60,7 +60,6 @@ function TableGrid({
   return (
     <div className={styles.gridFrame}>
       <div className={styles.gridSummary}>
-        <span>{total} строк · {view.table.columns.length} колонок</span>
         <span className={styles.dim}>исходные данные не изменяются</span>
         {config.what_if && (
           <span className={styles.whatIfChip}>
@@ -168,7 +167,7 @@ function WhatIfSandbox({
     <section className={styles.sandbox} aria-label="What-if">
       <header className={styles.sandboxHead}>
         <span className={styles.sandboxTitle}>What-if sandbox</span>
-        <span className={styles.dim}>исходные данные не изменяются</span>
+        <span className={styles.dim}>предпросмотр</span>
       </header>
       <div className={styles.chips} role="group" aria-label="Числовая колонка">
         {columns.slice(0, 8).map((name) => (

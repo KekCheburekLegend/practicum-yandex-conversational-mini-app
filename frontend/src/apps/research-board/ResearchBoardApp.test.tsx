@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   confirmResearchBoard,
+  createResearchBoardSession,
   researchBoardAction,
   runtimeHandoff,
 } from '../../api';
@@ -92,6 +93,7 @@ describe('ResearchBoardApp', () => {
     vi.mocked(researchBoardAction).mockReset();
     vi.mocked(confirmResearchBoard).mockReset();
     vi.mocked(runtimeHandoff).mockReset();
+    vi.mocked(createResearchBoardSession).mockReset();
   });
 
   afterEach(() => {
@@ -141,12 +143,12 @@ describe('ResearchBoardApp', () => {
   it('opens a form from the tools row and edits a claim text in place', () => {
     renderSession();
 
-    act(() => button('Добавить').click());
+    act(() => button('+ Утверждение').click());
     expect(container.querySelector('[data-panel="claim"]')?.textContent)
       .toContain('Добавить утверждение');
     act(() => button('Закрыть').click());
 
-    const text = container.querySelector('[data-status="supported"] p');
+    const text = container.querySelector('[data-status="supported"] button[title="Клик — редактировать текст"]');
     if (!text) throw new Error('Текст утверждения не найден');
     act(() => (text as HTMLElement).click());
     const editor = container.querySelector<HTMLTextAreaElement>('textarea');
@@ -263,5 +265,51 @@ describe('ResearchBoardApp', () => {
     });
     expect(onHandoff).toHaveBeenCalledWith({ app_id: 'research-board', result: 'ok' });
     expect(container.textContent).not.toContain('Вернуть итог с предупреждением');
+  });
+
+  it('launches the empty board template instead of the demo fixture', async () => {
+    vi.mocked(createResearchBoardSession).mockResolvedValue({
+      state: {
+        ...view.state,
+        payload: {
+          title: 'Новая доска',
+          claims: [],
+          sources: [],
+          evidence: [],
+          links: [],
+          resolutions: [],
+        },
+      },
+      ui_schema: view.ui_schema,
+    });
+    act(() => root.render(
+      <ResearchBoardApp
+        appId="research-board"
+        conversationId="conversation-1"
+        session={null}
+        onSessionChange={onSessionChange}
+        onHandoff={onHandoff}
+        onInspect={onInspect}
+      />,
+    ));
+
+    await act(async () => {
+      button('+ Пустая доска').click();
+    });
+
+    expect(createResearchBoardSession).toHaveBeenCalledWith({
+      conversation_id: 'conversation-1',
+      input: {
+        kind: 'structured',
+        board: expect.objectContaining({
+          title: 'Новая доска',
+          claims: [],
+          sources: [],
+        }),
+      },
+    });
+    expect(onSessionChange).toHaveBeenCalledWith(
+      expect.objectContaining({ app_id: 'research-board', session_id: 'session-1' }),
+    );
   });
 });

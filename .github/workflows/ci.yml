@@ -49,6 +49,8 @@ jobs:
         run: python -m alembic -c backend/alembic.ini upgrade head
       - name: Run backend tests
         run: python -m pytest -q
+      - name: Run acceptance evaluator
+        run: python scripts/evaluate.py
 
   frontend:
     runs-on: ubuntu-latest

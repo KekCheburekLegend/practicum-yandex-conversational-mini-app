@@ -96,4 +96,19 @@ describe('form payload', () => {
     expectAction('change', { value: 'Б' });
     submit(); expectAction('submit', { status: 'А', source: 'Б' });
   });
+  it('keeps a picked value when the host re-renders after an action', () => {
+    // The app re-renders on every emitted action (inspection telemetry), so a
+    // filter with a host-preselected value must not snap back to it.
+    const preselected = (): Node => ({
+      component_type: 'filter',
+      props: { label: 'После задачи', action: 'pick_from', name: 'from_task_id', options: ['task-1', 'task-2'], value: 'task-2' },
+    });
+    const value = schema([form('submit', [preselected()])]);
+    render(value);
+    choose(0, 'task-1');
+    render(structuredClone(value));
+    expect((container.querySelector('select') as HTMLSelectElement).value).toBe('task-1');
+    submit();
+    expectAction('submit', { from_task_id: 'task-1' });
+  });
 });

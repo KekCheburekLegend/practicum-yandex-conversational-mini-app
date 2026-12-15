@@ -173,8 +173,22 @@ describe('research board schema builder', () => {
         .map((node) => node.props.name),
     );
     expect(inputNames).toEqual(
-      new Set(['claim_text', 'source_title', 'source_url', 'excerpt', 'locator', 'from_id', 'note', 'link_ids']),
+      new Set(['claim_text', 'source_title', 'source_url', 'excerpt', 'locator', 'note', 'link_ids']),
     );
+    // The link form picks the start from a list instead of free-typing an id;
+    // its type (evidence or claim) is inferred when the operation is built.
+    const addLink = nodes.find(
+      (node): node is Extract<Node, { component_type: 'form' }> =>
+        node.component_type === 'form' && node.props.action === 'add_link',
+    );
+    const linkFilters = addLink?.nodes.filter(
+      (node): node is Extract<Node, { component_type: 'filter' }> => node.component_type === 'filter',
+    ) ?? [];
+    expect(linkFilters.map((node) => node.props.name)).toEqual([
+      'from_id',
+      'to_claim_id',
+      'relation',
+    ]);
     // The claim editor lives on the card and in the forms; the form's select
     // names its source so the new text lands on the chosen claim.
     const updateClaim = nodes.find(

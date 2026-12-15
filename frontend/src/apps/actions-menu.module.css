@@ -1,0 +1,89 @@
+.menu {
+  position: relative;
+  z-index: 30;
+  display: inline-block;
+}
+
+.summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  color: var(--text, #e6e8ea);
+  background: var(--surface, #121414);
+  border: 1px solid var(--border, #24282a);
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary:hover {
+  border-color: var(--border-strong, #353a3d);
+}
+
+.menu[open] > .summary {
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, var(--border, #24282a));
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 16%, var(--surface, #121414));
+}
+
+.chevron {
+  color: var(--muted, #8b9298);
+  font-size: 8px;
+}
+
+.list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 60;
+  display: grid;
+  box-sizing: border-box;
+  min-width: 190px;
+  max-width: min(240px, calc(100vw - 16px));
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong, #353a3d);
+  border-radius: 6px;
+  background: var(--surface, #121414);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+}
+
+/* Menus anchored near the left edge must grow rightwards or the panel clips
+   them; menus near the right edge keep the default right alignment. */
+.listLeft {
+  left: 0;
+  right: auto;
+}
+
+.list button {
+  padding: 6px 8px;
+  color: var(--text, #e6e8ea);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.list button:hover:not(:disabled) {
+  background: var(--surface-2, #17191a);
+}
+
+.list button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.list .danger:hover:not(:disabled) {
+  color: #fff;
+  background: color-mix(in srgb, var(--danger, #f05252) 30%, transparent);
+}

@@ -10,6 +10,8 @@ import {
 } from '../../api';
 import type {
   AuditEvent,
+  Plan,
+  PlannerInput,
   ProjectPlannerConfirmation,
   ProjectPlannerFixture,
   ProjectPlannerSession,
@@ -22,6 +24,8 @@ import {
 } from '../../engines/projectPlanner';
 import type { Inspection } from '../../renderer/schema';
 import { SchemaRenderer, type UIAction } from '../../renderer/SchemaRenderer';
+import { ActionsMenu } from '../ActionsMenu';
+import { FormModal } from '../FormModal';
 import appStyles from '../apps.module.css';
 import { MiniAppScaffold } from '../MiniAppScaffold';
 import {
@@ -56,8 +60,18 @@ import {
 } from './plannerSchema';
 import styles from './project-planner.module.css';
 
-/** Panels hosted by the canvas itself; everything else opens under the tools. */
-const LINK_PANELS = new Set<PlannerPanel>(['link-add', 'link-edit', 'link-remove']);
+/** Dialog heading for each edit form. */
+const PANEL_TITLES: Record<PlannerPanel, string> = {
+  task: 'Изменить задачу',
+  'task-add': 'Новая задача',
+  deadline: 'Целевой дедлайн',
+  'link-add': 'Новая связь',
+  'link-edit': 'Изменить связь',
+  'link-remove': 'Удалить связь',
+  'bulk-shift': 'Массовый сдвиг',
+  export: 'Экспорт плана',
+  handoff: 'Итог в чат',
+};
 
 const FIXTURE_HINTS: Record<ProjectPlannerFixture, string> = {
   'web-release': 'Большой план: дедлайн, отрицательный лаг, перегрузка исполнителя',
@@ -65,6 +79,13 @@ const FIXTURE_HINTS: Record<ProjectPlannerFixture, string> = {
   'deadline-conflict': 'Последовательная цепочка срывает дедлайн',
   'cycle-conflict': 'Циклическая зависимость между задачами',
   'overlap-conflict': 'Отрицательный лаг создаёт накладку зависимостей',
+};
+
+/** Blank template: an empty plan the user fills in from the canvas. */
+const BLANK_PLAN: Plan = {
+  title: 'Новый план',
+  tasks: [],
+  dependencies: [],
 };
 
 type PendingConfirmation = {
@@ -155,6 +176,11 @@ export function ProjectPlannerApp(props: MiniAppProps) {
    * strip, the deadline form next to the header stat, links in the canvas.
    */
   const [panel, setPanel] = useState<PlannerPanel | null>(null);
+
+  // Errors are scoped to the open form; a new panel starts clean.
+  useEffect(() => {
+    if (panel) setActionError(null);
+  }, [panel]);
   /** Link clicked on the graph: its editor opens with this id preselected. */
   const [focusLinkId, setFocusLinkId] = useState<string | null>(null);
   const [handoffOpen] = useState(true);
@@ -215,21 +241,11 @@ export function ProjectPlannerApp(props: MiniAppProps) {
 
   /** One reveal point for every canvas shortcut: pick a panel or close it. */
   const openPanel = useCallback((next: PlannerPanel) => {
+    setActionError(null);
     setPanel((current) => (current === next ? null : next));
   }, []);
 
   /** A schema for one panel, rendered where that panel is placed on screen. */
-  const renderPanel = (target: PlannerPanel) => {
-    if (panel !== target || !panelSchema) return undefined;
-    return (
-      <SchemaRenderer
-        schema={panelSchema}
-        onAction={handleSchemaAction}
-        onInspect={handleSchemaInspection}
-      />
-    );
-  };
-
   const closeConfirmation = useCallback(() => setConfirmationOpen(false), []);
 
   // The AI companion can hand a pending operation back to the app: open the
@@ -314,7 +330,7 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     return nextSession;
   }
 
-  async function launch(fixture: ProjectPlannerFixture) {
+  async function startSession(input: PlannerInput, notice: (version: number) => string) {
     if (launching) return;
     setLaunching(true);
     setLaunchError(null);
@@ -330,7 +346,7 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     try {
       const view = await createProjectPlannerSession({
         conversation_id: props.conversationId,
-        input: { kind: 'fixture', fixture },
+        input,
       });
       const nextSession = toMiniAppSession(
         'project-planner',
@@ -344,12 +360,27 @@ export function ProjectPlannerApp(props: MiniAppProps) {
       adoptPlan(planFromPayload(nextSession.payload), null);
       setViewMode(props.displayMode === 'alternate' ? 'graph' : 'timeline');
       setPlanFilter('Все');
-      setActionNotice(`Сессия запущена, версия ${nextSession.state_version}.`);
+      setActionNotice(notice(nextSession.state_version));
     } catch (error) {
       setLaunchError(describeError(error));
     } finally {
       setLaunching(false);
     }
+  }
+
+  async function launch(fixture: ProjectPlannerFixture) {
+    await startSession(
+      { kind: 'fixture', fixture },
+      (version) => `Сессия запущена, версия ${version}.`,
+    );
+  }
+
+  /** Empty template: start from scratch instead of a pre-filled fixture. */
+  async function launchBlank() {
+    await startSession(
+      { kind: 'structured', plan: BLANK_PLAN },
+      (version) => `Пустой план создан, версия ${version}. Добавьте первую задачу кнопкой «+ Задача».`,
+    );
   }
 
   /**
@@ -482,6 +513,8 @@ export function ProjectPlannerApp(props: MiniAppProps) {
         const nextSession = commitView(view, true);
         setChanges((current) => [...current, describePlannerOperation(operation)]);
         setActionNotice(`Сохранено, версия ${nextSession.state_version}.`);
+        // The form did its job; close it so the updated canvas is visible.
+        setPanel(null);
       }
       return true;
     } catch (error) {
@@ -520,12 +553,14 @@ export function ProjectPlannerApp(props: MiniAppProps) {
       const nextSession = commitView(view, true);
       setPendingConfirmation(null);
       setConfirmationOpen(false);
+      setPanel(null);
       setRetryOperation(null);
 
       if (decision === 'approve') {
         setChanges((current) => [...current, describePlannerOperation(operation)]);
         if (operation.action === 'export') {
           setExportResult(exportFromConfirmation(view.confirmation));
+          setExportOpen(true);
           setActionNotice(`Экспорт подтверждён, версия ${nextSession.state_version}.`);
         } else {
           setActionNotice(`Операция подтверждена, версия ${nextSession.state_version}.`);
@@ -770,7 +805,7 @@ export function ProjectPlannerApp(props: MiniAppProps) {
       <MiniAppScaffold
         appId="project-planner"
         title="Открыть Project Planner"
-        hint="Запустите фикстуру: чистый спринт, срыв дедлайна, цикл зависимостей или накладка по отрицательному лагу."
+        hint="Создайте пустой план или запустите фикстуру: чистый спринт, срыв дедлайна, цикл зависимостей или накладка по отрицательному лагу."
         session={null}
         launching={launching}
         launchError={launchError}
@@ -778,6 +813,15 @@ export function ProjectPlannerApp(props: MiniAppProps) {
         onInspect={props.onInspect}
         launchControls={
           <div className={`${appStyles.controls} ${styles.launchGrid}`}>
+            <button
+              type="button"
+              className={styles.launchBlank}
+              disabled={launching}
+              title="Создать план без задач и связей — наполните его сами"
+              onClick={() => void launchBlank()}
+            >
+              + Пустой план
+            </button>
             {PROJECT_PLANNER_FIXTURES.map((fixture) => (
               <button
                 key={fixture}
@@ -827,6 +871,106 @@ export function ProjectPlannerApp(props: MiniAppProps) {
               Повторить
             </button>
           )}
+        </div>
+      )}
+
+      {/* Toolbar sits above the canvas so menu actions are visible without scrolling. */}
+      <div className={styles.toolRow}>
+        <div className={styles.toolGroups}>
+          <button
+            type="button"
+            className={styles.formsToggle}
+            aria-expanded={reportOpen}
+            aria-controls="planner-report"
+            title="Сводка плана: версия, конфликты и таблица задач"
+            onClick={() => setReportOpen((value) => !value)}
+          >
+            <span className={styles.formsChevron} data-open={reportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
+            Отчёт
+          </button>
+          {pendingConfirmation && (
+            <button
+              type="button"
+              className={`${styles.formsToggle} ${styles.formsToggleAlert}`}
+              onClick={() => setConfirmationOpen(true)}
+              title={describePlannerOperation(pendingConfirmation.operation)}
+            >
+              ! Подтвердить изменение
+            </button>
+          )}
+          <ActionsMenu
+            label="Ещё"
+            align="left"
+            items={[
+              ...(plan.dependencies.length > 0
+                ? [
+                  {
+                    id: 'link-edit',
+                    label: 'Изменить связь',
+                    hint: 'Можно также нажать на стрелку в графе',
+                    onSelect: () => {
+                      setFocusLinkId((current) => current ?? plan.dependencies[0]?.id ?? null);
+                      setPanel('link-edit');
+                    },
+                  },
+                  {
+                    id: 'link-remove',
+                    label: 'Удалить связь',
+                    hint: 'Критическая операция: потребуется подтверждение',
+                    danger: true,
+                    onSelect: () => {
+                      setFocusLinkId((current) => current ?? plan.dependencies[0]?.id ?? null);
+                      setPanel('link-remove');
+                    },
+                  },
+                ]
+                : []),
+              ...(plan.tasks.length > 1
+                ? [{
+                  id: 'bulk-shift',
+                  label: 'Массовый сдвиг',
+                  hint: 'Изменить длительность нескольких задач сразу',
+                  onSelect: () => setPanel('bulk-shift'),
+                }]
+                : []),
+              {
+                id: 'export',
+                label: 'Экспорт плана',
+                hint: 'Критическая операция: потребуется подтверждение',
+                onSelect: () => setPanel('export'),
+              },
+              {
+                id: 'handoff',
+                label: 'Итог в чат',
+                hint: 'Вернуть критический путь и конфликты в диалог',
+                onSelect: () => setPanel('handoff'),
+              },
+              ...(exportResult !== null
+                ? [{
+                  id: 'export-result',
+                  label: 'Результат экспорта',
+                  onSelect: () => setExportOpen((value) => !value),
+                }]
+                : []),
+              ...(auditEvents.length > 0
+                ? [{
+                  id: 'audit',
+                  label: `Аудит · ${auditEvents.length}`,
+                  onSelect: () => setAuditOpen((value) => !value),
+                }]
+                : []),
+            ]}
+          />
+        </div>
+      </div>
+
+      {reportOpen && (
+        <div id="planner-report" className={styles.formsPanel} data-panel="report">
+          <SchemaRenderer
+            schema={reportSchema}
+            onAction={handleSchemaAction}
+            onInspect={handleSchemaInspection}
+          />
         </div>
       )}
 
@@ -934,194 +1078,53 @@ export function ProjectPlannerApp(props: MiniAppProps) {
             : kind === 'remove' ? 'link-remove' : 'link-edit';
           setPanel(next);
         }}
-        deadlineForm={renderPanel('deadline')}
-        taskForm={renderPanel('task')}
-        taskPanelOpen={panel === 'task'}
       />
-      <div className={styles.toolRow}>
-        <div className={styles.toolGroups}>
-          <span className={styles.toolGroup}>
-            <span className={styles.toolGroupLabel}>Задача</span>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'task-add'}
-              onClick={() => openPanel('task-add')}
-            >
-              Добавить
-            </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'task'}
-              disabled={!selectedTaskId}
-              title={selectedTaskId ? 'Изменить выбранную задачу' : 'Выберите задачу на канвасе'}
-              onClick={() => openPanel('task')}
-            >
-              Изменить
-            </button>
-            {plan.tasks.length > 1 && (
-              <button
-                type="button"
-                className={styles.toolButton}
-                aria-expanded={panel === 'bulk-shift'}
-                onClick={() => openPanel('bulk-shift')}
-              >
-                Массовый сдвиг
-              </button>
-            )}
-          </span>
-          <span className={styles.toolGroup}>
-            <span className={styles.toolGroupLabel}>Связи</span>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'link-add'}
-              disabled={plan.tasks.length < 2}
-              onClick={() => openPanel('link-add')}
-            >
-              Добавить
-            </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'link-edit'}
-              disabled={plan.dependencies.length === 0}
-              onClick={() => {
-                setFocusLinkId((current) => current ?? plan.dependencies[0]?.id ?? null);
-                setPanel('link-edit');
-              }}
-            >
-              Изменить
-            </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'link-remove'}
-              disabled={plan.dependencies.length === 0}
-              onClick={() => {
-                setFocusLinkId((current) => current ?? plan.dependencies[0]?.id ?? null);
-                setPanel('link-remove');
-              }}
-            >
-              Удалить
-            </button>
-          </span>
-          <button
-            type="button"
-            className={styles.toolButton}
-            aria-expanded={panel === 'export'}
-            onClick={() => openPanel('export')}
-          >
-            Экспорт
-          </button>
-          <button
-            type="button"
-            className={styles.toolButton}
-            aria-expanded={panel === 'handoff'}
-            onClick={() => openPanel('handoff')}
-          >
-            Итог в чат
-          </button>
-        </div>
-        <button
-          type="button"
-          className={styles.formsToggle}
-          aria-expanded={reportOpen}
-          aria-controls="planner-report"
-          title="Сводка плана: версия, конфликты и таблица задач"
-          onClick={() => setReportOpen((value) => !value)}
+      {panel && panelSchema && (
+        <FormModal
+          open
+          eyebrow="Project Planner"
+          title={panel === 'task' && selectedTaskId
+            ? `Задача ${selectedTaskId}`
+            : PANEL_TITLES[panel]}
+          busy={busy}
+          panel={panel}
+          error={actionError}
+          onClose={() => {
+            if (!busy) setPanel(null);
+          }}
         >
-          <span className={styles.formsChevron} data-open={reportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
-          Отчёт
-        </button>
-        {exportResult !== null && (
-          <button
-            type="button"
-            className={styles.formsToggle}
-            aria-expanded={exportOpen}
-            aria-controls="planner-export"
-            title="Показать последний экспорт"
-            onClick={() => setExportOpen((value) => !value)}
-          >
-            <span className={styles.formsChevron} data-open={exportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
-            Экспорт
-          </button>
-        )}
-        {auditEvents.length > 0 && (
-          <button
-            type="button"
-            className={styles.formsToggle}
-            aria-expanded={auditOpen}
-            aria-controls="planner-audit"
-            onClick={() => setAuditOpen((value) => !value)}
-          >
-            <span className={styles.formsChevron} data-open={auditOpen ? 'true' : 'false'} aria-hidden="true">›</span>
-            Аудит · {auditEvents.length}
-          </button>
-        )}
-        {pendingConfirmation && (
-          <button
-            type="button"
-            className={`${styles.formsToggle} ${styles.formsToggleAlert}`}
-            onClick={() => setConfirmationOpen(true)}
-            title={describePlannerOperation(pendingConfirmation.operation)}
-          >
-            ! Подтвердить изменение
-          </button>
-        )}
-      </div>
-
-      {panel && LINK_PANELS.has(panel) && panelSchema && (
-        <div className={styles.formsPanel} data-panel={panel}>
           <SchemaRenderer
             schema={panelSchema}
             onAction={handleSchemaAction}
             onInspect={handleSchemaInspection}
           />
-        </div>
-      )}
-
-      {panel && panel !== 'task' && !LINK_PANELS.has(panel) && panelSchema && (
-        <div className={styles.formsPanel} data-panel={panel}>
-          <SchemaRenderer
-            schema={panelSchema}
-            onAction={handleSchemaAction}
-            onInspect={handleSchemaInspection}
-          />
-        </div>
-      )}
-
-      {reportOpen && (
-        <div id="planner-report" className={styles.formsPanel} data-panel="report">
-          <SchemaRenderer
-            schema={reportSchema}
-            onAction={handleSchemaAction}
-            onInspect={handleSchemaInspection}
-          />
-        </div>
+        </FormModal>
       )}
 
       {handoffOpen && handoffSummary && <HandoffSummary summary={handoffSummary} />}
 
       {exportOpen && exportResult !== null && (
-        <section id="planner-export" className={styles.resultCard} aria-labelledby="planner-export-title">
-          <div className={styles.sectionHeading}>
-            <span className={styles.eyebrow}>Export</span>
-            <h3 id="planner-export-title">Экспорт плана</h3>
-          </div>
+        <FormModal
+          open
+          eyebrow="Export"
+          title="Экспорт плана"
+          size="wide"
+          onClose={() => setExportOpen(false)}
+        >
           <pre className={styles.json}>{formatJson(exportResult)}</pre>
-        </section>
+        </FormModal>
       )}
 
       {auditOpen && auditEvents.length > 0 && (
-        <section id="planner-audit" className={styles.resultCard} aria-label="Аудит подтверждений">
-          <div className={styles.sectionHeading}>
-            <span className={styles.eyebrow}>Audit</span>
-            <h3>Аудит подтверждений</h3>
-          </div>
+        <FormModal
+          open
+          eyebrow="Audit"
+          title="Аудит подтверждений"
+          size="wide"
+          onClose={() => setAuditOpen(false)}
+        >
           <pre className={styles.json}>{formatJson(auditEvents)}</pre>
-        </section>
+        </FormModal>
       )}
 
       {confirmationOpen && pendingConfirmation && (
