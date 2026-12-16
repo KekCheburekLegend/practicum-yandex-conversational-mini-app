@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -133,6 +134,36 @@ CHAT_FALLBACK = (
     "Я — Studio, точка входа в Research Board, Project Planner и Data Explorer. "
     "Для этого запроса mini-app не нужен: опишите задачу иначе или выберите приложение."
 )
+
+# Явная просьба начать заново. Это единственный случай, когда чат сам
+# переключает канвас на новую сессию: маршрутизатор ищет приложение, а не
+# управляет жизненным циклом сессии.
+NEW_SESSION_PATTERNS = (
+    re.compile(r"\bнов(ая|ую|ой)\s+сесси", re.IGNORECASE),
+    re.compile(r"\bсозда(й|йте|ть)\s+(мне\s+)?(новую\s+)?сесси", re.IGNORECASE),
+    re.compile(r"\bсессию\s+с\s+нуля\b", re.IGNORECASE),
+)
+
+NEW_SESSION_HINTS = {
+    "project-planner": "Создайте пустой план или запустите фикстуру.",
+    "research-board": "Запустите доску и добавьте первые источники.",
+    "data-explorer": "Загрузите CSV или JSON, чтобы построить первую версию.",
+}
+
+
+def requests_new_session(query: str) -> bool:
+    """True when the user explicitly asks to start a new mini-app session."""
+
+    return any(pattern.search(query) for pattern in NEW_SESSION_PATTERNS)
+
+
+def new_session_answer(app_id: str) -> str:
+    title = APP_TITLES.get(app_id, app_id)
+    hint = NEW_SESSION_HINTS.get(app_id, "Заполните стартовые данные.")
+    return (
+        f"Открываю «{title}» для новой сессии. {hint} "
+        "После создания продолжим здесь."
+    )
 
 
 def route_content(outcome) -> str:
@@ -513,6 +544,28 @@ async def route_chat_message(
         outcome.reason = "manual_user_selection"
         outcome.model_version = "manual-user-override"
 
+    # «Мне нужна новая сессия» — это не вопрос к модели, а действие оболочки:
+    # приложение нужно открыть в режиме запуска, а не переоткрыть старую сессию.
+    # Приложение берём из маршрута, иначе — из открытой вкладки.
+    # Флаг из UI привязан к текущей вкладке: если маршрут ушёл в другое
+    # приложение, там выбиралась не «Новая сессия», и старую сессию не трогаем.
+    ui_new_session = bool(
+        payload.context
+        and payload.context.new_session
+        and (not outcome.app_id or outcome.app_id == payload.context.app_id)
+    )
+    new_session_requested = requests_new_session(payload.query) or ui_new_session
+    if new_session_requested and not outcome.app_id:
+        context_app = payload.context.app_id if payload.context else None
+        if context_app in LAUNCH_ENDPOINTS:
+            outcome.status = "matched"
+            outcome.app_id = context_app
+            outcome.candidates = [context_app]
+            outcome.confidence = 1.0
+            outcome.scores = {context_app: 1.0}
+            outcome.reason = "new_session_intent"
+            outcome.model_version = "new-session-intent"
+
     app_context: str | None = None
     target_session: OpenSession | None = None
     # 2. Одна короткая транзакция на пару «user + studio» и трассировку Inspect.
@@ -544,7 +597,7 @@ async def route_chat_message(
             payload.context,
             routed_app_id,
         )
-        if routed_app_id and not (payload.context and payload.context.new_session):
+        if routed_app_id and not new_session_requested:
             target_session = session_for_app(
                 conversation_sessions,
                 routed_app_id,
@@ -636,8 +689,17 @@ async def route_chat_message(
         initial_content = assistant.content
 
     answer: str | None = None
-    wants_answer = outcome.status == "chat" or (
-        answer_needed and ai_service is not None and ai_service.enabled
+    if new_session_requested and outcome.status == "matched" and outcome.app_id:
+        answer = new_session_answer(outcome.app_id)
+    elif new_session_requested and outcome.status != "matched":
+        answer = (
+            "Уточните приложение для новой сессии: "
+            "Research Board, Project Planner или Data Explorer."
+        )
+
+    wants_answer = answer is None and (
+        outcome.status == "chat"
+        or (answer_needed and ai_service is not None and ai_service.enabled)
     )
     if wants_answer:
         enforce_ai_rate_limit(current_user)
@@ -648,12 +710,12 @@ async def route_chat_message(
             context=app_context,
             attachments=payload.attachments,
         )
-        if answer != initial_content:
-            async with AsyncSessionLocal() as db:
-                message = await db.get(Message, assistant_message_id)
-                if message is not None:
-                    message.content = answer
-                    await db.commit()
+    if answer is not None and answer != initial_content:
+        async with AsyncSessionLocal() as db:
+            message = await db.get(Message, assistant_message_id)
+            if message is not None:
+                message.content = answer
+                await db.commit()
 
     return {
         "conversation_id": conversation_id,

@@ -271,3 +271,222 @@ def test_context_focus_follows_the_routed_app_not_the_open_tab():
     assert main.session_for_app(sessions, "project-planner", requested) is sessions[1]
     assert main.session_for_app(sessions, "research-board", requested) is None
 
+
+class ChatRouter:
+    """Router that finds no app intent, like a plain conversational turn."""
+
+    def route(self, query: str, has_dataset: bool = False) -> RouteOutcome:
+        return RouteOutcome(
+            model_version="test-chat",
+            status="chat",
+            app_id=None,
+            candidates=[],
+            confidence=0.0,
+            scores={},
+            reason="no_intent_evidence",
+        )
+
+
+def test_new_session_request_opens_launch_state_without_calling_the_model():
+    async def scenario() -> None:
+        engine = create_async_engine(
+            "sqlite+aiosqlite://",
+            poolclass=StaticPool,
+            connect_args={"check_same_thread": False},
+        )
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        original = main.AsyncSessionLocal
+        main.AsyncSessionLocal = session_factory
+        client = SlowClient()
+        ai_service = AIService(
+            AIConfig(enabled=True, api_key="sk-test"),
+            client=client,
+        )
+        ai_limiter.reset()
+
+        try:
+            async with session_factory() as db:
+                user = User(
+                    id="user-new-session",
+                    username="new-session",
+                    display_name="New Session Tester",
+                    role="student",
+                    created_at=datetime.now(UTC),
+                )
+                conversation = Conversation(
+                    id="conversation-new-session",
+                    user_id=user.id,
+                    title="Новое расписание",
+                )
+                db.add_all([user, conversation])
+                db.add(
+                    AppSession(
+                        id="session-old-plan",
+                        conversation_id=conversation.id,
+                        app_id="project-planner",
+                        app_version="1.0.0",
+                        state_schema_version="1.0",
+                        algorithm_version="1.0.0",
+                        current_version=61,
+                    )
+                )
+                db.add(
+                    StateVersion(
+                        app_session_id="session-old-plan",
+                        state_version=61,
+                        action_name="init",
+                        payload={"tasks": [{"id": "t1", "title": "Спринт #4"}]},
+                        ui_schema={"schema_version": "1.0", "app_id": "project-planner", "nodes": []},
+                    )
+                )
+                await db.commit()
+
+            response = await main.route_chat_message(
+                main.ChatRouteRequest(
+                    query="Мне нужна новая сессия для нового расписания",
+                    conversation_id="conversation-new-session",
+                    context=main.ChatAppContext(
+                        app_id="project-planner",
+                        session_id="session-old-plan",
+                        state_version=61,
+                    ),
+                ),
+                ChatRouter(),
+                user,
+                ai_service,
+            )
+
+            # The shell must open the launch screen, not the old v61 session.
+            assert response["status"] == "matched"
+            assert response["app_id"] == "project-planner"
+            assert response["session_id"] is None
+            assert response["state_version"] is None
+            assert response["inspect"]["reason"] == "new_session_intent"
+            assert "новой сессии" in response["answer"]
+            assert "Project Planner" in response["answer"]
+            # This is an action, so no provider call and no rate-limit spend.
+            assert client.completions.payload is None
+
+            async with session_factory() as db:
+                stored = await db.get(Message, response["assistant_message_id"])
+            assert stored is not None and stored.content == response["answer"]
+        finally:
+            main.AsyncSessionLocal = original
+            ai_limiter.reset()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_requests_new_session_matches_only_explicit_phrases():
+    assert main.requests_new_session("мне нужна новая сессия")
+    assert main.requests_new_session("Создай новую сессию для проекта")
+    assert main.requests_new_session("хочу начать сессию с нуля")
+    assert not main.requests_new_session("что сейчас в текущей сессии")
+    assert not main.requests_new_session("сравни данные и источники")
+
+
+class ResearchBoardRouter:
+    """Router that sends the turn to Research Board regardless of the tab."""
+
+    def route(self, query: str, has_dataset: bool = False) -> RouteOutcome:
+        return RouteOutcome(
+            model_version="test-router",
+            status="matched",
+            app_id="research-board",
+            candidates=["research-board"],
+            confidence=1.0,
+            scores={"research-board": 1.0},
+            reason="test match",
+        )
+
+
+def test_new_session_choice_on_another_tab_does_not_block_reopening_a_session():
+    """«Новая сессия» belongs to the tab it was picked on, not to the whole app."""
+
+    async def scenario() -> None:
+        engine = create_async_engine(
+            "sqlite+aiosqlite://",
+            poolclass=StaticPool,
+            connect_args={"check_same_thread": False},
+        )
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        original = main.AsyncSessionLocal
+        main.AsyncSessionLocal = session_factory
+        client = SlowClient()
+        ai_service = AIService(
+            AIConfig(enabled=True, api_key="sk-test"),
+            client=client,
+        )
+        ai_limiter.reset()
+
+        try:
+            async with session_factory() as db:
+                user = User(
+                    id="user-cross-app",
+                    username="cross-app",
+                    display_name="Cross App Tester",
+                    role="student",
+                    created_at=datetime.now(UTC),
+                )
+                conversation = Conversation(
+                    id="conversation-cross-app",
+                    user_id=user.id,
+                    title="Кросс-приложение",
+                )
+                db.add_all([user, conversation])
+                db.add(
+                    AppSession(
+                        id="session-board",
+                        conversation_id=conversation.id,
+                        app_id="research-board",
+                        app_version="1.0.0",
+                        state_schema_version="1.0",
+                        algorithm_version="1.0.0",
+                        current_version=4,
+                    )
+                )
+                db.add(
+                    StateVersion(
+                        app_session_id="session-board",
+                        state_version=4,
+                        action_name="init",
+                        payload={"claims": [], "sources": []},
+                        ui_schema={"schema_version": "1.0", "app_id": "research-board", "nodes": []},
+                    )
+                )
+                await db.commit()
+
+            response = await main.route_chat_message(
+                main.ChatRouteRequest(
+                    query="Собери доску по тепловому острову",
+                    conversation_id="conversation-cross-app",
+                    context=main.ChatAppContext(
+                        app_id="data-explorer",
+                        session_id=None,
+                        state_version=None,
+                        new_session=True,
+                    ),
+                ),
+                ResearchBoardRouter(),
+                user,
+                ai_service,
+            )
+
+            # The flag was set for Data Explorer, so Research Board keeps its v4.
+            assert response["status"] == "matched"
+            assert response["app_id"] == "research-board"
+            assert response["session_id"] == "session-board"
+            assert response["state_version"] == 4
+            assert response["inspect"]["reason"] == "test match"
+        finally:
+            main.AsyncSessionLocal = original
+            ai_limiter.reset()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
