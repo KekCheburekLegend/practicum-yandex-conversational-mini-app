@@ -47,7 +47,7 @@ PLUGIN = AppPlugin(
 
 - `GET /api/v1/apps` и полноценный manifest приложения;
 - `POST /api/v1/chat/route` (title и `launch_endpoint` в ответе);
-- загрузку состояния открытой сессии в ответ ассистента;
+- загрузку состояния сессий диалога в ответ ассистента;
 - `POST /api/v1/runtime/handoff` и текст итогового сообщения;
 - подключение HTTP-router'а и mapping исключений в `404/409/422`.
 

@@ -59,6 +59,22 @@ def _parse_extra_body(raw: str | None, source: str) -> dict[str, Any] | None:
     return value
 
 
+def _env_positive_float(name: str, default: float) -> float:
+    """Читает положительный float из окружения, не падая на мусоре."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("Некорректное значение %s=%r, использую %s", name, raw, default)
+        return default
+    if value <= 0:
+        logger.warning("Некорректное значение %s=%r, использую %s", name, raw, default)
+        return default
+    return value
+
+
 def _sanitize_json_schema(value: Any) -> Any:
     """Приводит JSON Schema манифеста к подмножеству, которое понимает OpenAI.
 
@@ -489,6 +505,7 @@ class OptionalAgentHub:
                     model=model,
                     supported_apps=[a.strip() for a in os.getenv("AGENT_SUPPORTED_APPS", "*").split(",") if a.strip()],
                     http_client=self._http_client,
+                    timeout=_env_positive_float("AGENT_API_TIMEOUT_SECONDS", 60.0),
                     extra_body=extra_body,
                 )
             )

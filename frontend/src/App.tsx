@@ -259,6 +259,12 @@ function routeMessageView(response: RouteResponse, query: string, id: string): C
     role: 'studio',
     content,
     appId: response.status === 'matched' ? route.appId ?? undefined : undefined,
+    sessionId: response.status === 'matched' && typeof response.session_id === 'string'
+      ? response.session_id
+      : undefined,
+    stateVersion: response.status === 'matched' && typeof response.state_version === 'number'
+      ? response.state_version
+      : undefined,
     candidates: response.status === 'manual_selection' ? route.candidates : undefined,
     query,
     route,
@@ -1112,6 +1118,9 @@ export function App() {
           session_id: activeSession?.session_id ?? null,
           state_version: activeSession?.state_version ?? null,
           view: canvasMode === 'primary' ? viewLabels.primary : viewLabels.alternate,
+          // `null` is an explicit "Новая сессия" choice, `undefined` is the
+          // default fallback. Only the former must block reopening an old one.
+          new_session: conversation.selectedSessionByApp[activeApp] === null,
         },
       });
       const studio = routeMessageView(response, text, pendingId);
@@ -1125,7 +1134,14 @@ export function App() {
           }
         : item));
       const appId = isAppId(response.app_id) ? response.app_id : null;
-      if (appId) setActiveApp(appId);
+      if (appId) {
+        // Reopen the session the backend resolved for this route instead of
+        // leaving the canvas on whichever tab was selected before.
+        openApp(
+          appId,
+          typeof response.session_id === 'string' ? response.session_id : null,
+        );
+      }
       setConnection('online');
     } catch (error) {
       const fallback: ChatMessageView = {
@@ -2062,7 +2078,7 @@ export function App() {
                 </button>
               </div>
             </header>
-            <div className={styles.assistantContext} aria-label="Контекст ассистента">
+            <div className={styles.assistantContext} aria-label="Открытая сессия mini-app">
               <span className={styles.contextChip}>{application.name}</span>
               {activeSession ? (
                 <>
@@ -2074,7 +2090,9 @@ export function App() {
                   </span>
                 </>
               ) : (
-                <span className={styles.contextMuted}>mini-app не открыт — спросите или запустите сценарий</span>
+                <span className={styles.contextMuted}>
+                  mini-app не открыт — ассистент опирается на историю диалога
+                </span>
               )}
             </div>
             <div className={styles.messages}>

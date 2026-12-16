@@ -6,9 +6,8 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.database import get_db
+from core.database import AsyncSessionLocal
 from core.rate_limit import enforce_ai_rate_limit
 from core.security import CurrentUserDep
 from models.tables import AppSession
@@ -21,7 +20,7 @@ from services.agent_hub import (
     OptionalAgentHub,
     WebhookAgent,
 )
-from services.ai_client import AIError
+from services.ai_client import AIError, AITimeoutError
 
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
 
@@ -233,7 +232,6 @@ async def collaborate_with_agent(
         registry: RegistryDep,
         current_user: CurrentUserDep,
         hub: OptionalAgentHub = Depends(get_agent_hub),
-        db: AsyncSession = Depends(get_db),
 ) -> CollaborateResponse:
     if not hub.enabled:
         return CollaborateResponse(
@@ -296,10 +294,16 @@ async def collaborate_with_agent(
 
         conversation_id = envelope.get("conversation_id")
         if not conversation_id:
-            conv_res = await db.execute(
-                select(AppSession.conversation_id).where(AppSession.id == body.session_id)
-            )
-            conversation_id = conv_res.scalar_one_or_none()
+            # A short session on purpose: this request must not keep a
+            # transaction open while the external model is thinking.  Postgres
+            # closes idle-in-transaction connections after
+            # ``idle_in_transaction_session_timeout``, and the teardown would
+            # then fail with InterfaceError instead of the real AI error.
+            async with AsyncSessionLocal() as lookup_db:
+                conv_res = await lookup_db.execute(
+                    select(AppSession.conversation_id).where(AppSession.id == body.session_id)
+                )
+                conversation_id = conv_res.scalar_one_or_none()
 
         ctx = AgentSessionContext(
             session_id=body.session_id,
@@ -313,6 +317,11 @@ async def collaborate_with_agent(
 
         try:
             agent_result = await agent.collaborate(ctx)
+        except AITimeoutError as exc:
+            raise HTTPException(
+                status_code=504,
+                detail=f"ИИ-провайдер не ответил вовремя: {exc}",
+            ) from exc
         except (AIError, AgentResponseError, httpx.HTTPError) as exc:
             raise HTTPException(status_code=502, detail=f"Ошибка внешнего ИИ-агента: {exc}") from exc
 

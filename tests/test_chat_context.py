@@ -118,6 +118,31 @@ def test_chat_turn_uses_open_session_and_attachments():
                         ui_schema={"schema_version": "1.0", "app_id": "data-explorer", "nodes": []},
                     )
                 )
+                # A second app session in the same conversation: the model must
+                # see it even though the canvas is on Data Explorer.
+                db.add(
+                    AppSession(
+                        id="session-plan",
+                        conversation_id=conversation.id,
+                        app_id="project-planner",
+                        app_version="1.0.0",
+                        state_schema_version="1.0",
+                        algorithm_version="1.0.0",
+                        current_version=1,
+                    )
+                )
+                db.add(
+                    StateVersion(
+                        app_session_id="session-plan",
+                        state_version=1,
+                        action_name="init",
+                        payload={
+                            "tasks": [{"id": "t1", "title": "Релиз", "duration": 3}],
+                            "deadline": "2026-01-31",
+                        },
+                        ui_schema={"schema_version": "1.0", "app_id": "project-planner", "nodes": []},
+                    )
+                )
                 await db.commit()
 
             response = await main.route_chat_message(
@@ -140,6 +165,8 @@ def test_chat_turn_uses_open_session_and_attachments():
 
             assert response["status"] == "matched"
             assert response["app_id"] == "data-explorer"
+            assert response["session_id"] == "session-context"
+            assert response["state_version"] == 1
             assert response["answer"] == "Итог по данным и вложению."
 
             payload = client.completions.payload
@@ -147,10 +174,13 @@ def test_chat_turn_uses_open_session_and_attachments():
             system_text = "\n".join(
                 str(item["content"]) for item in payload["messages"] if item["role"] == "system"
             )
-            # The open session was resolved server-side and marked as data.
-            assert "Пользователь смотрит mini-app «Data Explorer»" in system_text
-            assert "версии 1" in system_text
+            # Every conversation session is visible, not only the open tab.
+            assert "«Data Explorer»" in system_text
+            assert "session_id=session-context" in system_text
+            assert "«Project Planner»" in system_text
+            assert "session_id=session-plan" in system_text
             assert '"count": 2' in system_text
+            assert '"deadline": "2026-01-31"' in system_text
             user_text = payload["messages"][-1]["content"]
             assert "Что изменилось в данных?" in user_text
             assert "--- notes.txt ---" in user_text
@@ -175,9 +205,69 @@ def test_chat_turn_uses_open_session_and_attachments():
                 ai_service,
             )
             assert follow_up["conversation_id"] == "conversation-context"
+
+            # Explicit "Новая сессия" in the shell must not reopen an old one,
+            # even though this conversation already has a Data Explorer session.
+            fresh = await main.route_chat_message(
+                main.ChatRouteRequest(
+                    query="Начнём разбор данных заново.",
+                    conversation_id="conversation-context",
+                    context=main.ChatAppContext(
+                        app_id="data-explorer",
+                        session_id=None,
+                        new_session=True,
+                    ),
+                ),
+                MatchedRouter(),
+                user,
+                ai_service,
+            )
+            assert fresh["status"] == "matched"
+            assert fresh["app_id"] == "data-explorer"
+            assert fresh["session_id"] is None
+            assert fresh["state_version"] is None
         finally:
             main.AsyncSessionLocal = original
             ai_limiter.reset()
             await engine.dispose()
 
     asyncio.run(scenario())
+
+
+def test_context_focus_follows_the_routed_app_not_the_open_tab():
+    sessions = [
+        main.OpenSession(
+            session_id="explorer-1",
+            app_id="data-explorer",
+            state_version=2,
+            status="active",
+            payload={"aggregates": {"count": 3}},
+            dataset_filename="sales.csv",
+        ),
+        main.OpenSession(
+            session_id="plan-1",
+            app_id="project-planner",
+            state_version=1,
+            status="active",
+            payload={"tasks": [{"id": "t1", "title": "Релиз"}], "deadline": "2026-01-31"},
+        ),
+    ]
+    requested = main.ChatAppContext(
+        app_id="data-explorer",
+        session_id="explorer-1",
+        state_version=2,
+    )
+
+    context = main.build_conversation_context(sessions, requested, "project-planner")
+
+    assert context is not None
+    # Both sessions are visible to the model...
+    assert "session_id=explorer-1" in context
+    assert "session_id=plan-1" in context
+    assert "файл sales.csv" in context
+    # ...but the routed app owns the full state block.
+    assert "Полное состояние основной сессии «Project Planner»" in context
+    assert '"deadline": "2026-01-31"' in context
+    assert main.session_for_app(sessions, "project-planner", requested) is sessions[1]
+    assert main.session_for_app(sessions, "research-board", requested) is None
+

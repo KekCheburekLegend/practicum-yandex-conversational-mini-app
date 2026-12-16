@@ -137,6 +137,8 @@ export interface RouteMessageInput {
     session_id?: string | null;
     state_version?: number | null;
     view?: string | null;
+    /** The user explicitly started a new session: never reopen an older one. */
+    new_session?: boolean;
   };
 }
 
@@ -158,6 +160,9 @@ export interface RouteResponse {
   app_id: string | null;
   candidates: string[];
   launch_endpoint: string | null;
+  /** Session the shell should reopen for the routed app. */
+  session_id?: string | null;
+  state_version?: number | null;
   /** Deterministic or AI answer for a regular chat turn. */
   answer?: string | null;
   inspect: RouteInspection;

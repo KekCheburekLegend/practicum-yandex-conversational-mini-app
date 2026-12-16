@@ -286,12 +286,15 @@ def test_chat_turn_resolves_open_session_and_attachments_on_a_slow_provider(api)
         assert answer.status_code == 200, answer.text
         body = answer.json()
         assert body["answer"] == "Готово: данные и вложение учтены."
+        assert body["session_id"] == session_id
+        assert body["state_version"] >= 1
 
         payload = client.chat.completions.payload
         system_text = "\n".join(
             str(item["content"]) for item in payload["messages"] if item["role"] == "system"
         )
-        assert "Пользователь смотрит mini-app «Data Explorer»" in system_text
+        assert "«Data Explorer»" in system_text
+        assert f"session_id={session_id}" in system_text
         user_text = payload["messages"][-1]["content"]
         assert "--- notes.txt ---" in user_text
         assert "строка про книги" in user_text
