@@ -1,7 +1,6 @@
 import asyncio
 import json
 import os
-import re
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -24,6 +23,7 @@ from api.agents import router as agents_router
 from api.auth import router as auth_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
+from core.intent import new_session_answer, requests_new_session
 from core.rate_limit import enforce_ai_rate_limit
 from core.security import CurrentUserDep, verify_conversation_access
 from models.tables import AppSession, Conversation, Dataset, Message, RouteTrace, StateVersion
@@ -134,36 +134,6 @@ CHAT_FALLBACK = (
     "Я — Studio, точка входа в Research Board, Project Planner и Data Explorer. "
     "Для этого запроса mini-app не нужен: опишите задачу иначе или выберите приложение."
 )
-
-# Явная просьба начать заново. Это единственный случай, когда чат сам
-# переключает канвас на новую сессию: маршрутизатор ищет приложение, а не
-# управляет жизненным циклом сессии.
-NEW_SESSION_PATTERNS = (
-    re.compile(r"\bнов(ая|ую|ой)\s+сесси", re.IGNORECASE),
-    re.compile(r"\bсозда(й|йте|ть)\s+(мне\s+)?(новую\s+)?сесси", re.IGNORECASE),
-    re.compile(r"\bсессию\s+с\s+нуля\b", re.IGNORECASE),
-)
-
-NEW_SESSION_HINTS = {
-    "project-planner": "Создайте пустой план или запустите фикстуру.",
-    "research-board": "Запустите доску и добавьте первые источники.",
-    "data-explorer": "Загрузите CSV или JSON, чтобы построить первую версию.",
-}
-
-
-def requests_new_session(query: str) -> bool:
-    """True when the user explicitly asks to start a new mini-app session."""
-
-    return any(pattern.search(query) for pattern in NEW_SESSION_PATTERNS)
-
-
-def new_session_answer(app_id: str) -> str:
-    title = APP_TITLES.get(app_id, app_id)
-    hint = NEW_SESSION_HINTS.get(app_id, "Заполните стартовые данные.")
-    return (
-        f"Открываю «{title}» для новой сессии. {hint} "
-        "После создания продолжим здесь."
-    )
 
 
 def route_content(outcome) -> str:
@@ -690,7 +660,10 @@ async def route_chat_message(
 
     answer: str | None = None
     if new_session_requested and outcome.status == "matched" and outcome.app_id:
-        answer = new_session_answer(outcome.app_id)
+        answer = new_session_answer(
+            outcome.app_id,
+            APP_TITLES.get(outcome.app_id, outcome.app_id),
+        )
     elif new_session_requested and outcome.status != "matched":
         answer = (
             "Уточните приложение для новой сессии: "

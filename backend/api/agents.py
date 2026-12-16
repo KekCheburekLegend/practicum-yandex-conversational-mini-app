@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import select
 
 from core.database import AsyncSessionLocal
+from core.intent import new_session_answer, requests_new_session
 from core.rate_limit import enforce_ai_rate_limit
 from core.security import CurrentUserDep
 from models.tables import AppSession
@@ -241,11 +242,23 @@ async def collaborate_with_agent(
             state_version=body.expected_version,
         )
 
-    enforce_ai_rate_limit(current_user)
-
     manifest_model = registry.get(body.app_id)
     if manifest_model is None:
         raise HTTPException(status_code=404, detail=f"Неизвестное приложение: '{body.app_id}'")
+
+    # «Нужна новая сессия» — команда оболочке, а не операция mini-app. Раньше
+    # такой запрос уходил агенту, и тот предлагал удалить задачи текущего
+    # плана. Отвечаем сразу, без провайдера и без списания лимита: оболочка
+    # откроет экран запуска приложения.
+    if requests_new_session(body.user_instruction):
+        return CollaborateResponse(
+            status="new_session",
+            agent_id="studio",
+            reply_text=new_session_answer(body.app_id, manifest_model.title),
+            state_version=body.expected_version,
+        )
+
+    enforce_ai_rate_limit(current_user)
 
     agent = hub.resolve(body.agent_id)
     if agent.agent_id == "none":

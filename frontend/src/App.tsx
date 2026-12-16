@@ -1221,20 +1221,37 @@ export function App() {
         user_instruction: `${text}${attachmentsForAgent(attachments)}`,
         auto_apply_safe: true,
       });
-      setConversations((items) => items.map((item) => item.id === conversationId
-        ? {
-            ...item,
-            messages: item.messages.map((message) =>
-              message.id === pendingId
-                ? {
-                    ...message,
-                    agent: { state: 'done', instruction: text, result },
-                  }
-                : message,
-            ),
-          }
-        : item));
-      void refreshActiveSession();
+      if (result.status === 'new_session') {
+        // The server recognised "start over", so this is a shell action rather
+        // than an agent run: show the reply as a normal answer and open the
+        // launch screen instead of an agent card.
+        setConversations((items) => items.map((item) => item.id === conversationId
+          ? {
+              ...item,
+              messages: item.messages.map((message) =>
+                message.id === pendingId
+                  ? { id: pendingId, role: 'studio', content: result.reply_text }
+                  : message,
+              ),
+            }
+          : item));
+        openApp(activeApp, null);
+      } else {
+        setConversations((items) => items.map((item) => item.id === conversationId
+          ? {
+              ...item,
+              messages: item.messages.map((message) =>
+                message.id === pendingId
+                  ? {
+                      ...message,
+                      agent: { state: 'done', instruction: text, result },
+                    }
+                  : message,
+              ),
+            }
+          : item));
+        void refreshActiveSession();
+      }
       setConnection('online');
     } catch (error) {
       const message = error instanceof ApiError && error.status === 409
