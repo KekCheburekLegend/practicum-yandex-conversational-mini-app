@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 import jwt
-from fastapi import Cookie, Depends, HTTPException, Response, status
+from fastapi import Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,20 @@ COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"  # true д
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def forward_auth_headers(request: Request) -> dict[str, str]:
+    """Пробрасывает авторизацию во внутренний ASGI-вызов.
+
+    Пользователь может прийти как с Bearer-токеном, так и с HttpOnly cookie,
+    поэтому недостаточно копировать только ``authorization``.
+    """
+
+    headers: dict[str, str] = {}
+    for name in ("authorization", "cookie"):
+        if value := request.headers.get(name):
+            headers[name] = value
+    return headers
 
 
 def hash_password(password: str) -> str:

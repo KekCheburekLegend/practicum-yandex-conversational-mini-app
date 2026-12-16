@@ -43,6 +43,7 @@ Mini-app не перечислены в общем файле: backend обна�
 
 ## AI-интеграция (опционально)
 
-ИИ-соавтор mini-app (`/api/v1/agents/collaborate`) включается переменными
-окружения. Без ключа приложение работает в детерминированном режиме. Настройка,
-примеры и ограничения: [docs/ai-integration.md](docs/ai-integration.md).
+ИИ-соавтор mini-app (`/api/v1/assistant` → `/api/v1/agents/collaborate`)
+включается переменными окружения. Без ключа приложение работает в
+детерминированном режиме. Настройка, примеры и ограничения:
+[docs/ai-integration.md](docs/ai-integration.md).

@@ -165,8 +165,75 @@ export interface RouteResponse {
   state_version?: number | null;
   /** Deterministic or AI answer for a regular chat turn. */
   answer?: string | null;
+  /**
+   * What the turn is for: `question`, `open_app` (navigation command) or
+   * `new_session` (shell action). Computed deterministically by the backend.
+   */
+  intent?: 'question' | 'open_app' | 'new_session' | string;
   inspect: RouteInspection;
   [key: string]: unknown;
+}
+
+/* -------------------------------------------------------------------------- */
+/* AI agent collaboration                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface CollaborateRequest {
+  app_id: AppId;
+  session_id: string;
+  /**
+   * Version the client saw. Omit to let the server use the current one: the
+   * mini-app still enforces optimistic locking when an operation is applied.
+   */
+  expected_version?: number | null;
+  user_instruction: string;
+  agent_id?: string | null;
+  /**
+   * `false` only proposes operations. The UI sends `true`, because the backend
+   * already routes critical operations through its confirmation gate instead
+   * of applying them directly.
+   */
+  auto_apply_safe?: boolean;
+}
+
+export interface CollaborateOperation {
+  operation: unknown;
+  rationale?: string;
+}
+
+export interface CollaborateResponse {
+  status: string;
+  agent_id: string;
+  reply_text: string;
+  state_version: number;
+  applied_operations: CollaborateOperation[];
+  pending_confirmations: Array<{
+    confirmation_id?: string | null;
+    operation: unknown;
+    rationale?: string;
+  }>;
+  rejected_operations: Array<{ operation: unknown; error?: string }>;
+  proposed_operations: CollaborateOperation[];
+  warnings: string[];
+  handoff_to_app: string | null;
+}
+
+/** POST /api/v1/assistant body: one composer for questions and actions. */
+export interface AssistantInput extends RouteMessageInput {
+  mode: 'ask' | 'act';
+}
+
+/**
+ * Unified assistant response. It mirrors the route response and adds what the
+ * turn actually did: `answer`, `navigation`, `action`, `new_session`,
+ * `manual_selection` or `no_session`.
+ */
+export interface AssistantResponse extends RouteResponse {
+  kind: string;
+  reply_text?: string;
+  /** Setup hint, e.g. the app has no session yet. */
+  hint?: string | null;
+  agent?: CollaborateResponse | null;
 }
 
 /* -------------------------------------------------------------------------- */
