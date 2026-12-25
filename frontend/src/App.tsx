@@ -15,6 +15,7 @@ import { appIconName, StudioIcon } from './StudioIcon';
 import { AuthPanel } from './auth/AuthPanel';
 import { AppearancePanel } from './settings/AppearancePanel';
 import { useAppearance } from './settings/useAppearance';
+import { CatFace, CatMascot } from './cats/CatMascot';
 import {
   getConversationHistory,
   getInspect,
@@ -823,7 +824,7 @@ export function App() {
   const [assistantMode, setAssistantMode] = useState<'ask' | 'act'>('ask');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachmentInput[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const { theme, accent, light, setTheme, setAccent } = useAppearance();
+  const { theme, accent, cats, light, setTheme, setAccent } = useAppearance();
 
   const [user, setUser] = useState<User | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('checking');
@@ -1834,14 +1835,14 @@ export function App() {
         : 'Offline demo';
   return (
     <div
-      className={`${styles.shell} ${light ? styles.light : ''} ${signedOut || !historyOpen ? styles.historyCollapsed : ''}`}
+      className={`${styles.shell} ${light ? styles.light : ''} ${cats ? styles.cats : ''} ${signedOut || !historyOpen ? styles.historyCollapsed : ''}`}
       style={{ '--accent': accent } as CSSProperties}
     >
       <a className={styles.skipLink} href="#workspace-main">К рабочему пространству</a>
 
       <nav className={styles.rail} aria-label="Рабочая навигация">
-        <span className={styles.railBrand} title="Conversational Mini-App Studio">
-          <StudioIcon name="studio" />
+        <span className={styles.railBrand} title={cats ? 'Conversational Mini-App Studio · мяу!' : 'Conversational Mini-App Studio'}>
+          {cats ? <CatFace size={28} /> : <StudioIcon name="studio" />}
         </span>
         <div className={styles.railGroup}>
           {!signedOut && (
@@ -1880,7 +1881,7 @@ export function App() {
           aria-label="Диалоги"
         >
           <header className={styles.historyHeader}>
-            <h2>Диалоги</h2>
+            <h2>Диалоги{cats && <span className={styles.historyPaw} aria-hidden="true">🐾</span>}</h2>
             <button
               type="button"
               className={styles.iconButton}
@@ -1974,6 +1975,7 @@ export function App() {
           <>
             <header className={styles.projectHeader}>
               <div className={styles.projectIdentity}>
+                {cats && <CatFace size={21} className={styles.headerCat} />}
                 <h1 title={conversation.title}>{conversation.title}</h1>
                 {((conflicts ?? 0) > 0 || (synthesis ?? 0) > 0) && (
                   <div className={styles.headerStats}>
@@ -2223,7 +2225,7 @@ export function App() {
             <header className={styles.drawerHeader}>
               <div>
                 <span className={styles.eyebrow}>Ассистент</span>
-                <h2>Studio</h2>
+                <h2>{cats && <CatFace size={21} />}Studio</h2>
               </div>
               <div className={styles.drawerHeaderActions}>
                 <span className={styles.chatCount}>{conversation.messages.length}</span>
@@ -2265,6 +2267,7 @@ export function App() {
               )}
               {conversation.messages.length === 0 && !conversation.loading && (
                 <div className={styles.welcome}>
+                  {cats && <CatMascot size={132} className={styles.welcomeCat} />}
                   <h3>Опишите задачу</h3>
                   <p>
                     Studio подберёт mini-app и соберёт интерфейс. Приложите файл
