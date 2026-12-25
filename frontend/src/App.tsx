@@ -1,16 +1,18 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import styles from './App.module.css';
 import { JsonTree } from './JsonTree';
-import { StudioIcon } from './StudioIcon';
+import { appIconName, StudioIcon } from './StudioIcon';
 import { AuthPanel } from './auth/AuthPanel';
-import { OnboardingTour, shouldShowOnboarding } from './onboarding/OnboardingTour';
 import { AppearancePanel } from './settings/AppearancePanel';
 import { useAppearance } from './settings/useAppearance';
 import {
@@ -25,10 +27,12 @@ import {
   logout,
   rollbackSession,
   routeMessage,
+  sendAssistant,
   type AgentsStatus,
 } from './api';
 import type {
   AppId,
+  AssistantResponse,
   ChatMessage,
   ConversationHistory,
   ConversationHistoryInspect,
@@ -37,9 +41,10 @@ import type {
   RouteResponse,
   User,
 } from './api/types';
-import { AiCompanion } from './apps/AiCompanion';
-import { getMiniApp, isAppId, miniAppRegistry } from './apps/registry';
+import { DEFAULT_APP_ID, getMiniApp, isAppId, miniAppRegistry } from './apps/registry';
+import { miniAppConfigs } from './apps/catalog';
 import { fetchMiniAppSession } from './apps/sessions';
+import { AgentRunCard, type AgentRun } from './apps/AgentRunCard';
 import {
   describeError,
   type MiniAppCommand,
@@ -78,6 +83,27 @@ interface ChatMessageView {
   query?: string;
   route?: RouteInfo;
   handoff?: unknown;
+  /** Files the user attached to this turn (name and byte size). */
+  attachments?: ChatAttachmentMeta[];
+  /** Inline agent run, when the assistant acted on the mini-app state. */
+  agent?: AgentRun;
+  /** What the unified assistant did: answer, navigation, action, no_session… */
+  kind?: string;
+}
+
+type ChatAttachmentMeta = { name: string; size: number };
+
+/** Text extracted in the browser from an attached file. */
+type ChatAttachmentInput = ChatAttachmentMeta & { mime: string; text: string };
+
+const ATTACHMENT_MAX_BYTES = 256 * 1024;
+const ATTACHMENT_MAX_CHARS = 40_000;
+const ATTACHMENT_ACCEPT = '.csv,.tsv,.json,.md,.txt,.log';
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} Б`;
+  if (size < 1024 * 1024) return `${Math.round(size / 1024)} КБ`;
+  return `${(size / (1024 * 1024)).toFixed(1)} МБ`;
 }
 
 interface ConversationView {
@@ -111,12 +137,6 @@ const CONVERSATION_GROUPS: Record<ConversationGroupKey, string> = {
   earlier: 'Ранее',
 };
 
-const VIEW_LABELS: Record<AppId, { primary: string; alternate: string }> = {
-  'project-planner': { primary: 'Timeline', alternate: 'Graph' },
-  'research-board': { primary: 'Board', alternate: 'Graph' },
-  'data-explorer': { primary: 'Data grid', alternate: 'Chart' },
-};
-
 // The switch glyph has no reliable monospace coverage on Windows, where the
 // status bar and <kbd> hints render with a monospace stack.
 const INSPECT_HINT = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -131,26 +151,11 @@ type QuickStart = {
   blurb: string;
 };
 
-const QUICK_STARTS: QuickStart[] = [
-  {
-    appId: 'data-explorer',
-    title: 'Разобрать данные',
-    prompt: 'Покажи продажи и помоги сравнить сценарии',
-    blurb: 'CSV/JSON · фильтры, группировка, what-if',
-  },
-  {
-    appId: 'project-planner',
-    title: 'Спланировать проект',
-    prompt: 'Помоги составить план проекта и проверить зависимости',
-    blurb: 'Задачи, сроки, зависимости и дедлайны',
-  },
-  {
-    appId: 'research-board',
-    title: 'Проверить исследование',
-    prompt: 'Помоги проверить утверждения и собрать источники',
-    blurb: 'Утверждения, источники и противоречия',
-  },
-];
+// Cards come from each app's own config: a new plugin gets a first-run card
+// without touching the shell.
+const QUICK_STARTS: QuickStart[] = miniAppConfigs.flatMap((config) =>
+  config.quickStart ? [{ appId: config.appId, ...config.quickStart }] : [],
+);
 
 function newConversation(): ConversationView {
   return {
@@ -227,7 +232,9 @@ function routeMessageView(response: RouteResponse, query: string, id: string): C
   const app = getMiniApp(route.appId);
   let content = `Статус маршрута: ${response.status}.`;
   if (response.status === 'matched' && app) {
-    content = `Маршрут определён: ${app.name}.`;
+    content = typeof response.answer === 'string' && response.answer.trim()
+      ? response.answer
+      : `Маршрут определён: ${app.name}.`;
   } else if (response.status === 'manual_selection') {
     content = 'Не удалось уверенно выбрать приложение. Уточните вариант вручную:';
   } else if (response.status === 'chat') {
@@ -240,10 +247,62 @@ function routeMessageView(response: RouteResponse, query: string, id: string): C
     role: 'studio',
     content,
     appId: response.status === 'matched' ? route.appId ?? undefined : undefined,
+    sessionId: response.status === 'matched' && typeof response.session_id === 'string'
+      ? response.session_id
+      : undefined,
+    stateVersion: response.status === 'matched' && typeof response.state_version === 'number'
+      ? response.state_version
+      : undefined,
     candidates: response.status === 'manual_selection' ? route.candidates : undefined,
     query,
     route,
   };
+}
+
+function assistantMessageView(response: AssistantResponse, query: string, id: string): ChatMessageView {
+  const base = routeMessageView(response, query, id);
+  const appId = isAppId(response.app_id) ? response.app_id : undefined;
+  const content = (response.reply_text ?? '').trim() || base.content;
+
+  if (response.kind === 'action') {
+    const result = response.agent ?? undefined;
+    return {
+      ...base,
+      content,
+      appId: appId ?? base.appId,
+      kind: response.kind,
+      sessionId: typeof response.session_id === 'string' ? response.session_id : base.sessionId,
+      stateVersion: typeof response.state_version === 'number'
+        ? response.state_version
+        : base.stateVersion,
+      agent: result ? { state: 'done', instruction: query, result } : undefined,
+    };
+  }
+
+  if (response.kind === 'no_session') {
+    return {
+      ...base,
+      content,
+      appId,
+      kind: response.kind,
+      sessionId: undefined,
+      stateVersion: undefined,
+      candidates: undefined,
+      route: base.route ? { ...base.route, status: 'matched' } : base.route,
+    };
+  }
+
+  if (response.kind === 'navigation' || response.kind === 'new_session') {
+    return {
+      ...base,
+      content,
+      appId,
+      kind: response.kind,
+      sessionId: response.kind === 'new_session' ? undefined : base.sessionId,
+    };
+  }
+
+  return { ...base, content, kind: response.kind };
 }
 
 function historyMessageToView(message: ChatMessage, index: number): ChatMessageView {
@@ -389,21 +448,6 @@ function formatConversationDay(isoDate: string): string {
   return new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short' }).format(date);
 }
 
-function RouteMeta({ route }: { route: RouteInfo }) {
-  const app = getMiniApp(route.appId);
-  return (
-    <div className={styles.routeMeta} aria-label="Статус маршрута">
-      <span className={styles.routeStatus}>{routeStatusLabel(route.status)}</span>
-      {app && <span>{app.name}</span>}
-      {typeof route.confidence === 'number' && (
-        <span>{Math.round(route.confidence * 100)}%</span>
-      )}
-      {typeof route.latencyMs === 'number' && <span>{route.latencyMs} мс</span>}
-      {route.traceId != null && <span>trace #{route.traceId}</span>}
-    </div>
-  );
-}
-
 /** Loads the server-side route trace so Inspect shows scores and arguments. */
 function TraceDetails({ traceId }: { traceId?: number | null }) {
   const [state, setState] = useState<{ loading: boolean; error: string | null; data: unknown }>({
@@ -464,22 +508,22 @@ function InspectorDrawer({
   const schema = inspect?.schema;
   const action = inspect?.action;
   return (
-    <aside className={styles.inspector} aria-label="Inspector">
+    <aside className={styles.inspector} aria-label="Инспектор">
       <header className={styles.drawerHeader}>
         <div>
-          <span className={styles.eyebrow}>Developer</span>
-          <h2>Inspector</h2>
+          <span className={styles.eyebrow}>Разработка</span>
+          <h2>Инспектор</h2>
         </div>
         <div className={styles.drawerHeaderActions}>
           <kbd>{INSPECT_HINT}</kbd>
-          <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Закрыть Inspector">
+          <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Закрыть инспектор">
             <StudioIcon name="close" />
           </button>
         </div>
       </header>
       <div className={styles.inspectorBody}>
         <section className={styles.inspectSection}>
-          <h3>Route</h3>
+          <h3>Маршрут</h3>
           <dl className={styles.inspectGrid}>
             <div><dt>Статус</dt><dd>{route ? routeStatusLabel(route.status) : '—'}</dd></div>
             <div><dt>Приложение</dt><dd>{appName}</dd></div>
@@ -497,14 +541,14 @@ function InspectorDrawer({
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Route trace</h3>
+          <h3>Трассировка маршрута</h3>
           <TraceDetails traceId={route?.traceId} />
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Session</h3>
+          <h3>Сессия</h3>
           <dl className={styles.inspectGrid}>
-            <div><dt>Session ID</dt><dd className={styles.mono}>{session?.session_id ?? '—'}</dd></div>
+            <div><dt>ID сессии</dt><dd className={styles.mono}>{session?.session_id ?? '—'}</dd></div>
             <div><dt>state_version</dt><dd>{session ? session.state_version : '—'}</dd></div>
             <div><dt>app_version</dt><dd>{session?.app_version ?? '—'}</dd></div>
             <div><dt>Схема</dt><dd>{schema ? (schema.valid ? 'валидна' : `ошибок: ${schema.errors.length}`) : '—'}</dd></div>
@@ -523,7 +567,7 @@ function InspectorDrawer({
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Validation</h3>
+          <h3>Проверка</h3>
           {schema ? (
             schema.valid
               ? <p className={styles.inspectOk}>Схема прошла проверку Ajv и графовых инвариантов.</p>
@@ -536,12 +580,12 @@ function InspectorDrawer({
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>AST / JSON</h3>
+          <h3>Схема / JSON</h3>
           {schema ? <JsonTree value={schema} name="inspection" /> : <p className={styles.inspectMuted}>Нет данных схемы.</p>}
         </section>
 
         <section className={styles.inspectSection}>
-          <h3>Last action</h3>
+          <h3>Последнее действие</h3>
           {action
             ? <JsonTree value={action} name="action" />
             : <p className={styles.inspectMuted}>Действия ещё не отправлялись.</p>}
@@ -723,22 +767,22 @@ export function App() {
   const [conversations, setConversations] = useState<ConversationView[]>(() => [newConversation()]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [activeApp, setActiveApp] = useState<AppId>('data-explorer');
+  const [activeApp, setActiveApp] = useState<AppId>(DEFAULT_APP_ID);
   const [authAttempt, setAuthAttempt] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(
     () => typeof window === 'undefined' || window.innerWidth > 900,
   );
   const [chatOpen, setChatOpen] = useState(false);
-  // The AI companion is docked next to the canvas and stays open across apps.
-  const [companionOpen, setCompanionOpen] = useState(
-    () => typeof window === 'undefined' || window.innerWidth > 1280,
-  );
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [canvasMode, setCanvasMode] = useState<MiniAppDisplayMode>('primary');
   const [canvasZoom, setCanvasZoom] = useState(1);
   const [command, setCommand] = useState<MiniAppCommand | null>(null);
   const [statusByApp, setStatusByApp] = useState<Partial<Record<AppId, MiniAppStatus>>>({});
+  const [assistantMode, setAssistantMode] = useState<'ask' | 'act'>('ask');
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachmentInput[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const { theme, accent, light, setTheme, setAccent } = useAppearance();
 
   const [user, setUser] = useState<User | null>(null);
@@ -754,10 +798,11 @@ export function App() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [historyActionError, setHistoryActionError] = useState<string | null>(null);
   const [agentsStatus, setAgentsStatus] = useState<AgentsStatus | null>(null);
-  const [tourOpen, setTourOpen] = useState(false);
   const endOfMessages = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const canvasViewport = useRef<HTMLDivElement>(null);
+  const moreMenu = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const commandId = useRef(0);
   const historyLoading = useRef(new Set<string>());
   const sessionLoading = useRef(new Set<string>());
@@ -769,10 +814,6 @@ export function App() {
   const activeSession = conversation.remoteId && sessionRef
     ? sessionCache[conversation.remoteId]?.[sessionRef.session_id] ?? null
     : null;
-  const companionSession = activeSession
-    ? { session_id: activeSession.session_id, state_version: activeSession.state_version }
-    : null;
-  const companionKey = activeSession ? `${activeApp}:${activeSession.session_id}` : '';
   // A reviewer registered by the active mini-app (planner). It is replaced on
   // every app switch, so a stale handler can never open another app's dialog.
   const reviewRequest = useRef<(() => void) | null>(null);
@@ -783,10 +824,38 @@ export function App() {
   const latestRoute = [...conversation.messages].reverse().find((message) => message.route)?.route ?? null;
   const activeInspect = inspectByApp[activeApp];
   const activeStatus = statusByApp[activeApp];
-  const viewLabels = VIEW_LABELS[activeApp];
+  const viewLabels = application.views;
   const groups = groupConversations(conversations);
-  const avatar = projectInitials(conversation.title);
   const displayName = user?.display_name || user?.username || 'Local workspace';
+  const signedOut = connection === 'unauthenticated';
+
+  // Drops every user-scoped value so a signed-out shell (or a new account on
+  // the same tab) never shows the previous account's conversations, sessions
+  // or agent output. The backend enforces ownership, but stale UI is still a
+  // privacy leak and lets people click actions that can only fail.
+  const resetWorkspace = useCallback(() => {
+    setConversations([newConversation()]);
+    setActiveId(null);
+    setDraft('');
+    setActiveApp(DEFAULT_APP_ID);
+    setCanvasMode('primary');
+    setCanvasZoom(1);
+    setCommand(null);
+    setStatusByApp({});
+    setSessionCache({});
+    setSessionErrors({});
+    setInspectByApp({});
+    setHighlightedMessageId(null);
+    setPendingAttachments([]);
+    setAttachmentError(null);
+    setChatOpen(false);
+    setHistoryActionError(null);
+    setDeletingId(null);
+    setMoreOpen(false);
+    failedSessions.current.clear();
+    historyLoading.current.clear();
+    sessionLoading.current.clear();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -807,6 +876,10 @@ export function App() {
             if (firstSession && isAppId(firstSession.app_id)) {
               setActiveApp(firstSession.app_id);
             }
+          } else {
+            // A new account starts clean even if this tab still holds the
+            // previous account's local conversation list.
+            resetWorkspace();
           }
         } catch {
           // Keep the local conversation list when the remote history is
@@ -814,14 +887,20 @@ export function App() {
         }
       } catch (error) {
         if (!cancelled) {
-          setConnection(error instanceof ApiError && error.status === 401 ? 'unauthenticated' : 'offline');
+          if (error instanceof ApiError && error.status === 401) {
+            setUser(null);
+            resetWorkspace();
+            setConnection('unauthenticated');
+          } else {
+            setConnection('offline');
+          }
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [authAttempt]);
+  }, [authAttempt, resetWorkspace]);
 
   // AI collaboration status is a lightweight, non-fatal probe: failures just
   // hide the section rather than blocking the shell.
@@ -835,11 +914,17 @@ export function App() {
     };
   }, [authAttempt]);
 
-  // First-run tour: only once the shell is usable (never over the auth screen).
+  // First-run orientation is the conversation itself: open the assistant once
+  // per browser once the shell is usable instead of covering it with a modal.
   useEffect(() => {
     if (connection === 'checking' || connection === 'unauthenticated') return;
-    if (!shouldShowOnboarding()) return;
-    setTourOpen(true);
+    try {
+      if (window.localStorage.getItem('studio:assistant-intro:v1') !== null) return;
+      window.localStorage.setItem('studio:assistant-intro:v1', 'done');
+    } catch {
+      return;
+    }
+    setChatOpen(true);
   }, [connection]);
 
   useEffect(() => {
@@ -923,11 +1008,24 @@ export function App() {
   }, [activeApp, remoteConversationId, sessionKey, sessionRef, sessionCache, sessionRetry]);
 
   useEffect(() => {
+    if (!moreOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      if (moreMenu.current && !moreMenu.current.contains(event.target as Node)) {
+        setMoreOpen(false);
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [moreOpen]);
+
+  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         if (document.querySelector(':popover-open')) return;
-        if (tourOpen) setTourOpen(false);
-        else if (settingsOpen) setSettingsOpen(false);
+        if (moreOpen) {
+          setMoreOpen(false);
+          moreButton.current?.focus();
+        } else if (settingsOpen) setSettingsOpen(false);
         else if (inspectorOpen) setInspectorOpen(false);
         else if (chatOpen) setChatOpen(false);
         return;
@@ -939,7 +1037,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, inspectorOpen, chatOpen, tourOpen]);
+  }, [settingsOpen, inspectorOpen, chatOpen, moreOpen]);
 
   async function loadHistory(target: ConversationView) {
     if (!target.remoteId || historyLoading.current.has(target.id)) return;
@@ -1002,42 +1100,82 @@ export function App() {
     setSettingsOpen(false);
   }
 
-  async function sendMessage(event: FormEvent) {
+  /**
+   * One assistant turn for both modes.
+   *
+   * `ask` answers with the whole-conversation context. `act` lets the backend
+   * route first and then run the agent of the routed app/session — the composer
+   * never decides which mini-app is the target. Safe operations are applied by
+   * the server; critical ones stay behind the app's confirmation gate.
+   */
+  async function sendTurn(event: FormEvent) {
     event.preventDefault();
-    const text = draft.trim();
+    const attachments = pendingAttachments;
+    const text = draft.trim() || (attachments.length > 0 ? 'Разбери приложенные файлы.' : '');
     if (!text || sending || conversation.loading) return;
 
+    const mode = assistantMode;
+    const conversationId = conversation.id;
     const userMessage: ChatMessageView = {
       id: crypto.randomUUID(),
       role: 'user',
       content: text,
+      attachments: attachments.length > 0
+        ? attachments.map(({ name, size }) => ({ name, size }))
+        : undefined,
     };
     const pendingId = crypto.randomUUID();
-    const pending: ChatMessageView = {
-      id: pendingId,
-      role: 'studio',
-      content: 'Маршрутизирую запрос…',
-      query: text,
-      route: { status: 'pending', appId: null, candidates: [] },
-    };
-    const conversationId = conversation.id;
+    const pending: ChatMessageView = mode === 'act'
+      ? {
+          id: pendingId,
+          role: 'studio',
+          content: '',
+          query: text,
+          agent: { state: 'running', instruction: text },
+        }
+      : {
+          id: pendingId,
+          role: 'studio',
+          content: attachments.length > 0
+            ? 'Читаю вложения и подбираю mini-app…'
+            : 'Маршрутизирую запрос…',
+          query: text,
+          route: { status: 'pending', appId: null, candidates: [] },
+        };
 
     setConversations((items) => items.map((item) => item.id === conversationId
       ? {
           ...item,
-          title: item.messages.length === 0 ? text.slice(0, 48) : item.title,
+          title: item.messages.length === 0
+            ? (text || attachments[0]?.name || 'Новый диалог').slice(0, 48)
+            : item.title,
           messages: [...item.messages, userMessage, pending],
         }
       : item));
     setDraft('');
+    setPendingAttachments([]);
+    setAttachmentError(null);
     setSending(true);
 
     try {
-      const response = await routeMessage({
+      const response = await sendAssistant({
+        mode,
         query: text,
         conversation_id: conversation.remoteId ?? undefined,
+        attachments: attachments.length > 0
+          ? attachments.map(({ name, mime, size, text: content }) => ({ name, mime, size, text: content }))
+          : undefined,
+        context: {
+          app_id: activeApp,
+          session_id: activeSession?.session_id ?? null,
+          state_version: activeSession?.state_version ?? null,
+          view: canvasMode === 'primary' ? viewLabels.primary : viewLabels.alternate,
+          // `null` is an explicit "Новая сессия" choice, `undefined` is the
+          // default fallback. Only the former must block reopening an old one.
+          new_session: conversation.selectedSessionByApp[activeApp] === null,
+        },
       });
-      const studio = routeMessageView(response, text, pendingId);
+      const studio = assistantMessageView(response, text, pendingId);
       setConversations((items) => items.map((item) => item.id === conversationId
         ? {
             ...item,
@@ -1047,14 +1185,43 @@ export function App() {
             ),
           }
         : item));
+
       const appId = isAppId(response.app_id) ? response.app_id : null;
-      if (appId) setActiveApp(appId);
+      if (appId) {
+        // `new_session` and `no_session` open the launch screen, an action or
+        // a navigation reopens the exact session the backend resolved.
+        const launch = response.kind === 'new_session' || response.kind === 'no_session';
+        openApp(
+          appId,
+          launch || typeof response.session_id !== 'string' ? null : response.session_id,
+        );
+        if (response.kind === 'action' && typeof response.session_id === 'string') {
+          // The agent changed the state server-side; pull the new version into
+          // the cache so the canvas does not wait for a manual refresh.
+          try {
+            const fresh = await fetchMiniAppSession(
+              appId,
+              response.session_id,
+              response.conversation_id,
+            );
+            handleSessionChange(fresh);
+          } catch {
+            // The canvas has its own retry path; the turn itself succeeded.
+          }
+        }
+      }
       setConnection('online');
     } catch (error) {
+      const content = mode === 'act'
+        ? ''
+        : `Не удалось получить ответ: ${describeError(error)}. Проверьте соединение и повторите запрос.`;
       const fallback: ChatMessageView = {
         id: pendingId,
         role: 'studio',
-        content: `Не удалось получить маршрут: ${describeError(error)}. Проверьте соединение и повторите запрос.`,
+        content,
+        agent: mode === 'act'
+          ? { state: 'failed', instruction: text, error: describeError(error) }
+          : undefined,
       };
       setConversations((items) => items.map((item) => item.id === conversationId
         ? {
@@ -1068,6 +1235,36 @@ export function App() {
     } finally {
       setSending(false);
     }
+  }
+
+  async function attachFiles(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setAttachmentError(null);
+    const accepted: ChatAttachmentInput[] = [];
+    for (const file of Array.from(files)) {
+      if (file.size > ATTACHMENT_MAX_BYTES) {
+        setAttachmentError(`«${file.name}» больше 256 КБ. Приложите файл меньше.`);
+        continue;
+      }
+      try {
+        const content = (await file.text()).slice(0, ATTACHMENT_MAX_CHARS);
+        accepted.push({
+          name: file.name,
+          size: file.size,
+          mime: file.type || 'text/plain',
+          text: content,
+        });
+      } catch {
+        setAttachmentError(`Не удалось прочитать «${file.name}».`);
+      }
+    }
+    if (accepted.length > 0) {
+      setPendingAttachments((current) => [...current, ...accepted]);
+    }
+  }
+
+  function removeAttachment(name: string) {
+    setPendingAttachments((current) => current.filter((item) => item.name !== name));
   }
 
   async function selectManualApp(messageId: string, appId: AppId) {
@@ -1150,10 +1347,7 @@ export function App() {
     setSettingsOpen(false);
   }
 
-  /** Fill the composer with a suggested prompt and focus it for editing. */
-  function applyQuickStart(start: QuickStart) {
-    setActiveApp(start.appId);
-    setDraft(start.prompt);
+  function focusComposer() {
     requestAnimationFrame(() => {
       const field = composerRef.current;
       if (!field) return;
@@ -1162,13 +1356,28 @@ export function App() {
     });
   }
 
+  /** Fill the composer with a suggested prompt and focus it for editing. */
+  function applyQuickStart(start: QuickStart) {
+    setActiveApp(start.appId);
+    setChatOpen(true);
+    setDraft(start.prompt);
+    focusComposer();
+  }
+
   /**
    * Open a mini-app straight away instead of routing a message: selects the
-   * app and dismisses the chat drawer so the canvas is visible.
+   * app and dismisses the assistant so the canvas is visible.
    */
   function launchQuickStart(start: QuickStart) {
     setActiveApp(start.appId);
     setChatOpen(false);
+  }
+
+  /** Re-open the assistant from settings or a scenario link. */
+  function openAssistant() {
+    setSettingsOpen(false);
+    setChatOpen(true);
+    focusComposer();
   }
 
   const handleSessionChange = useCallback((session: MiniAppSession) => {
@@ -1331,6 +1540,7 @@ export function App() {
       // Clearing local state is still the right outcome if the cookie is gone.
     }
     setUser(null);
+    resetWorkspace();
     setConnection('unauthenticated');
     setSettingsOpen(false);
   }
@@ -1350,6 +1560,48 @@ export function App() {
   function dispatchCommand(kind: MiniAppCommand['kind']) {
     commandId.current += 1;
     setCommand({ id: commandId.current, kind });
+  }
+
+  function toggleMoreMenu() {
+    setMoreOpen((value) => {
+      const next = !value;
+      if (next) {
+        requestAnimationFrame(() => {
+          moreMenu.current
+            ?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+            ?.focus();
+        });
+      }
+      return next;
+    });
+  }
+
+  function handleMoreMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(
+      moreMenu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [],
+    );
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(current + 1) % items.length].focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(current - 1 + items.length) % items.length].focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    }
+  }
+
+  /** Tabbing out of the menu should close it like any other menu button. */
+  function handleMoreMenuBlur(event: ReactFocusEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setMoreOpen(false);
+    }
   }
 
   /**
@@ -1398,7 +1650,7 @@ export function App() {
         : 'Offline demo';
   return (
     <div
-      className={`${styles.shell} ${light ? styles.light : ''} ${historyOpen ? '' : styles.historyCollapsed}`}
+      className={`${styles.shell} ${light ? styles.light : ''} ${signedOut || !historyOpen ? styles.historyCollapsed : ''}`}
       style={{ '--accent': accent } as CSSProperties}
     >
       <a className={styles.skipLink} href="#workspace-main">К рабочему пространству</a>
@@ -1408,128 +1660,128 @@ export function App() {
           <StudioIcon name="studio" />
         </span>
         <div className={styles.railGroup}>
+          {!signedOut && (
+            <button
+              type="button"
+              className={styles.railButton}
+              aria-pressed={historyOpen}
+              aria-controls="conversations"
+              title={historyOpen ? 'Скрыть список диалогов' : 'Показать список диалогов'}
+              aria-label={historyOpen ? 'Скрыть список диалогов' : 'Показать список диалогов'}
+              onClick={() => setHistoryOpen((value) => !value)}
+            >
+              <StudioIcon name={historyOpen ? 'sidebar-collapse' : 'sidebar'} />
+            </button>
+          )}
+        </div>
+        <div className={styles.railSpacer} />
+        {!signedOut && (
           <button
             type="button"
             className={styles.railButton}
-            aria-pressed={historyOpen}
-            aria-controls="conversations"
-            title={historyOpen ? 'Скрыть список диалогов' : 'Показать список диалогов'}
-            aria-label={historyOpen ? 'Скрыть список диалогов' : 'Показать список диалогов'}
-            onClick={() => setHistoryOpen((value) => !value)}
+            aria-pressed={settingsOpen}
+            title="Персонализация"
+            aria-label="Персонализация"
+            onClick={() => setSettingsOpen(true)}
           >
-            <StudioIcon name={historyOpen ? 'sidebar-collapse' : 'sidebar'} />
+            <StudioIcon name="settings" />
           </button>
-        </div>
-        <div className={styles.railSpacer} />
-        <button
-          type="button"
-          className={styles.railButton}
-          aria-pressed={settingsOpen}
-          title="Персонализация"
-          aria-label="Персонализация"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <StudioIcon name="settings" />
-        </button>
+        )}
       </nav>
 
-      <aside
-        id="conversations"
-        className={`${styles.history} ${historyOpen ? styles.historyOpen : ''}`}
-        aria-label="Диалоги"
-      >
-        <header className={styles.historyHeader}>
-          <div>
-            <span className={styles.eyebrow}>Conversational Mini-App Studio</span>
-            <h2 title={conversation.title}>{conversation.title}</h2>
-          </div>
-          <button
-            type="button"
-            className={styles.iconButton}
-            aria-label="Новый диалог"
-            title="Новый диалог"
-            onClick={createConversation}
-          >
-            <StudioIcon name="plus" />
-          </button>
-        </header>
-        <div className={styles.historyLegend}>
-          <span>{conversations.length} диалогов</span>
-        </div>
-        <nav className={styles.conversationGroups} aria-label="Список диалогов">
-          {groups.map((group) => (
-            <section key={group.key} className={styles.conversationGroup} aria-labelledby={`group-${group.key}`}>
-              <h3 id={`group-${group.key}`}>{group.label}</h3>
-              {group.items.map((item) => {
-                const lastMessage = item.messages.at(-1);
-                return (
-                  <div
-                    key={item.id}
-                    className={styles.conversationRow}
-                    data-current={item.id === conversation.id ? 'true' : undefined}
-                  >
-                    <button
-                      type="button"
-                      className={styles.conversationItem}
-                      title={item.title}
-                      aria-current={item.id === conversation.id ? 'page' : undefined}
-                      onClick={() => selectConversation(item.id)}
+      {!signedOut && (
+        <aside
+          id="conversations"
+          className={`${styles.history} ${historyOpen ? styles.historyOpen : ''}`}
+          aria-label="Диалоги"
+        >
+          <header className={styles.historyHeader}>
+            <h2>Диалоги</h2>
+            <button
+              type="button"
+              className={styles.iconButton}
+              aria-label="Новый диалог"
+              title="Новый диалог"
+              onClick={createConversation}
+            >
+              <StudioIcon name="plus" />
+            </button>
+          </header>
+          <nav className={styles.conversationGroups} aria-label="Список диалогов">
+            {groups.map((group) => (
+              <section key={group.key} className={styles.conversationGroup} aria-labelledby={`group-${group.key}`}>
+                <h3 id={`group-${group.key}`}>{group.label}</h3>
+                {group.items.map((item) => {
+                  const lastMessage = item.messages.at(-1);
+                  return (
+                    <div
+                      key={item.id}
+                      className={styles.conversationRow}
+                      data-current={item.id === conversation.id ? 'true' : undefined}
                     >
-                      <span className={styles.conversationAvatar}>{projectInitials(item.title)}</span>
-                      <span className={styles.conversationText}>
-                        <strong>{item.title}</strong>
-                        <span>{lastMessage?.content ?? item.sessions.at(-1)?.app_id ?? 'Пустой диалог'}</span>
-                      </span>
-                      <span className={styles.conversationTime}>
-                        {group.key === 'today' || group.key === 'yesterday'
-                          ? formatConversationTime(item.createdAt)
-                          : formatConversationDay(item.createdAt)}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.conversationDelete}
-                      aria-label={`Удалить диалог «${item.title}»`}
-                      title="Удалить диалог"
-                      disabled={deletingId === item.id}
-                      onClick={() => {
-                        if (window.confirm(`Удалить диалог «${item.title}»? Действие необратимо.`)) {
-                          void removeConversation(item.id);
-                        }
-                      }}
-                    >
-                      <StudioIcon name="close" />
-                    </button>
-                  </div>
-                );
-              })}
-            </section>
-          ))}
-          {groups.length === 0 && <p className={styles.historyEmpty}>Диалогов пока нет.</p>}
-          {historyActionError && (
-            <p className={styles.historyError} role="alert">{historyActionError}</p>
-          )}
-        </nav>
-        <footer className={styles.historyFooter}>
-          <div className={styles.historyUser}>
-            <span className={styles.userAvatar}>{projectInitials(displayName)}</span>
-            <span className={styles.userMeta}>
-              <strong>{displayName}</strong>
-              <span>{connectionLabel}</span>
-            </span>
-            {connection === 'online' || connection === 'offline' ? (
-              <button
-                type="button"
-                className={styles.signOut}
-                onClick={() => void signOut()}
-                title="Выйти из аккаунта"
-              >
-                Выйти
-              </button>
-            ) : null}
-          </div>
-        </footer>
-      </aside>
+                      <button
+                        type="button"
+                        className={styles.conversationItem}
+                        title={item.title}
+                        aria-current={item.id === conversation.id ? 'page' : undefined}
+                        onClick={() => selectConversation(item.id)}
+                      >
+                        <span className={styles.conversationAvatar}>{projectInitials(item.title)}</span>
+                        <span className={styles.conversationText}>
+                          <strong>{item.title}</strong>
+                          <span>{lastMessage?.content ?? item.sessions.at(-1)?.app_id ?? 'Пустой диалог'}</span>
+                        </span>
+                        <span className={styles.conversationTime}>
+                          {group.key === 'today' || group.key === 'yesterday'
+                            ? formatConversationTime(item.createdAt)
+                            : formatConversationDay(item.createdAt)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.conversationDelete}
+                        aria-label={`Удалить диалог «${item.title}»`}
+                        title="Удалить диалог"
+                        disabled={deletingId === item.id}
+                        onClick={() => {
+                          if (window.confirm(`Удалить диалог «${item.title}»? Действие необратимо.`)) {
+                            void removeConversation(item.id);
+                          }
+                        }}
+                      >
+                        <StudioIcon name="close" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </section>
+            ))}
+            {groups.length === 0 && <p className={styles.historyEmpty}>Диалогов пока нет.</p>}
+            {historyActionError && (
+              <p className={styles.historyError} role="alert">{historyActionError}</p>
+            )}
+          </nav>
+          <footer className={styles.historyFooter}>
+            <div className={styles.historyUser}>
+              <span className={styles.userAvatar}>{projectInitials(displayName)}</span>
+              <span className={styles.userMeta}>
+                <strong>{displayName}</strong>
+                <span>{connectionLabel}</span>
+              </span>
+              {connection === 'online' || connection === 'offline' ? (
+                <button
+                  type="button"
+                  className={styles.signOut}
+                  onClick={() => void signOut()}
+                  title="Выйти из аккаунта"
+                >
+                  Выйти
+                </button>
+              ) : null}
+            </div>
+          </footer>
+        </aside>
+      )}
 
       <main id="workspace-main" className={styles.main} tabIndex={-1}>
         {connection === 'unauthenticated' ? (
@@ -1538,26 +1790,118 @@ export function App() {
           <>
             <header className={styles.projectHeader}>
               <div className={styles.projectIdentity}>
-                <span className={styles.projectAvatar}>{avatar}</span>
-                <div className={styles.projectTitles}>
-                  <div className={styles.projectTitleRow}>
-                    <h1>{conversation.title}</h1>
+                <h1 title={conversation.title}>{conversation.title}</h1>
+                {((conflicts ?? 0) > 0 || (synthesis ?? 0) > 0) && (
+                  <div className={styles.headerStats}>
+                    {typeof conflicts === 'number' && conflicts > 0 && (
+                      <span className={styles.headerChip} data-tone="danger" title="Конфликты текущего плана или доски">
+                        <span className={styles.chipDot} />
+                        {conflicts}
+                        <span className={styles.chipWord}>{conflicts === 1 ? 'конфликт' : 'конфл.'}</span>
+                      </span>
+                    )}
+                    {typeof synthesis === 'number' && synthesis > 0 && (
+                      <span className={styles.headerChip} data-tone="accent" title="Доля подтверждённых утверждений">
+                        {Math.round(synthesis)}% <span className={styles.chipWord}>подтверждено</span>
+                      </span>
+                    )}
                   </div>
-                </div>
+                )}
               </div>
               <div className={styles.headerActions}>
-                {typeof conflicts === 'number' && (
-                  <span className={styles.headerChip} data-tone={conflicts > 0 ? 'danger' : 'success'} title="Конфликты текущего плана/доски">
-                    <span className={styles.chipDot} />
-                    {conflicts}
-                    <span className={styles.chipWord}>{conflicts === 1 ? 'конфликт' : 'конфл.'}</span>
-                  </span>
-                )}
-                {typeof synthesis === 'number' && (
-                  <span className={styles.headerChip} data-tone="accent" title="Доля подтверждённых утверждений">
-                    <span className={styles.chipWord}>синтез</span> {Math.round(synthesis)}%
-                  </span>
-                )}
+                <button
+                  type="button"
+                  className={styles.chatToggle}
+                  aria-expanded={chatOpen}
+                  aria-controls="studio-chat"
+                  onClick={() => setChatOpen((value) => !value)}
+                  title="Ассистент: чат, вопросы по mini-app и поручения агенту"
+                >
+                  <StudioIcon name="sparkle" />
+                  <span>Ассистент</span>
+                </button>
+                <div className={styles.moreWrap} ref={moreMenu} onBlur={handleMoreMenuBlur}>
+                  <button
+                    ref={moreButton}
+                    type="button"
+                    className={styles.iconButton}
+                    aria-haspopup="menu"
+                    aria-expanded={moreOpen}
+                    aria-controls="studio-more"
+                    aria-label="Дополнительные действия"
+                    title="Дополнительные действия"
+                    onClick={toggleMoreMenu}
+                  >
+                    <StudioIcon name="more" />
+                  </button>
+                  {moreOpen && (
+                    <div
+                      id="studio-more"
+                      className={styles.moreMenu}
+                      role="menu"
+                      aria-label="Дополнительные действия"
+                      onKeyDown={handleMoreMenuKeyDown}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setInspectorOpen(true);
+                        }}
+                      >
+                        <StudioIcon name="inspect" />
+                        <span>Инспектор</span>
+                        <kbd>{INSPECT_HINT}</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!activeSession}
+                        title={activeSession ? 'Экспортировать состояние' : 'Сначала создайте сессию mini-app'}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          dispatchCommand('export');
+                        }}
+                      >
+                        <StudioIcon name="export" />
+                        <span>Экспорт</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!activeSession}
+                        title={activeSession ? 'Сохранить состояние' : 'Сначала создайте сессию mini-app'}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          dispatchCommand('save');
+                        }}
+                      >
+                        <StudioIcon name="save" />
+                        <span>Сохранить состояние</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </header>
+
+            <div className={styles.toolbar}>
+              <nav className={styles.appTabs} aria-label="Mini-app">
+                {miniAppRegistry.map((item) => (
+                  <button
+                    key={item.appId}
+                    type="button"
+                    aria-pressed={item.appId === activeApp}
+                    onClick={() => openApp(item.appId)}
+                  >
+                    <StudioIcon name={appIconName(item.appId)} />
+                    {item.name}
+                  </button>
+                ))}
+              </nav>
+              <div className={styles.toolbarSpacer} />
+              {activeSession && (
                 <div
                   className={styles.viewTabs}
                   role="tablist"
@@ -1591,45 +1935,7 @@ export function App() {
                     {viewLabels.alternate}
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className={styles.chatToggle}
-                  aria-expanded={companionOpen}
-                  aria-controls="ai-companion"
-                  onClick={() => setCompanionOpen((value) => !value)}
-                  title="ИИ-компаньон: поручить задачу агенту в этой сессии"
-                >
-                  <StudioIcon name="sparkle" />
-                  Компаньон
-                </button>
-                <button
-                  type="button"
-                  className={styles.chatToggle}
-                  aria-expanded={chatOpen}
-                  aria-controls="studio-chat"
-                  onClick={() => setChatOpen((value) => !value)}
-                  title="Чат этого диалога: все сообщения и ответы Studio"
-                >
-                  <StudioIcon name="chat" />
-                  Чат
-                </button>
-              </div>
-            </header>
-
-            <div className={styles.toolbar}>
-              <nav className={styles.appTabs} aria-label="Mini-app">
-                {miniAppRegistry.map((item) => (
-                  <button
-                    key={item.appId}
-                    type="button"
-                    aria-pressed={item.appId === activeApp}
-                    onClick={() => openApp(item.appId)}
-                  >
-                    <StudioIcon name={item.appId} />
-                    {item.name}
-                  </button>
-                ))}
-              </nav>
+              )}
               {(appSessions.length > 1 || (appSessions.length > 0 && !sessionRef)) && (
                 <label className={styles.sessionPicker}>
                   <span>Сессия</span>
@@ -1647,30 +1953,6 @@ export function App() {
                   </select>
                 </label>
               )}
-              <div className={styles.toolbarActions}>
-                <button type="button" onClick={() => setInspectorOpen(true)}>
-                  <StudioIcon name="inspect" />
-                  Inspect <kbd>{INSPECT_HINT}</kbd>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => dispatchCommand('export')}
-                  disabled={!activeSession}
-                  title={activeSession ? 'Экспортировать состояние' : 'Сначала создайте сессию mini-app'}
-                >
-                  <StudioIcon name="export" />
-                  Export
-                </button>
-                <button
-                  type="button"
-                  onClick={() => dispatchCommand('save')}
-                  disabled={!activeSession}
-                  title={activeSession ? 'Сохранить состояние' : 'Сначала создайте сессию mini-app'}
-                >
-                  <StudioIcon name="save" />
-                  Save State
-                </button>
-              </div>
             </div>
 
             <div className={styles.canvasRow}>
@@ -1689,19 +1971,27 @@ export function App() {
                       ? <div className={styles.canvasNotice} role="status">Загружаю сессию {application.name}…</div>
                       : (
                         <>
-                          <ApplicationComponent
-                            key={`${conversation.id}:${activeApp}:${sessionRef?.session_id ?? 'new'}`}
-                            appId={activeApp}
-                            conversationId={conversation.remoteId ?? conversation.id}
-                            session={activeSession}
-                            displayMode={canvasMode}
-                            command={command}
-                            onStatus={handleStatus}
-                            onReviewRequest={handleReviewRequest}
-                            onSessionChange={handleSessionChange}
-                            onHandoff={(result) => void handleHandoff(result)}
-                            onInspect={handleInspect}
-                          />
+                          <Suspense
+                            fallback={(
+                              <div className={styles.canvasNotice} role="status">
+                                Загружаю приложение {application.name}…
+                              </div>
+                            )}
+                          >
+                            <ApplicationComponent
+                              key={`${conversation.id}:${activeApp}:${sessionRef?.session_id ?? 'new'}`}
+                              appId={activeApp}
+                              conversationId={conversation.remoteId ?? conversation.id}
+                              session={activeSession}
+                              displayMode={canvasMode}
+                              command={command}
+                              onStatus={handleStatus}
+                              onReviewRequest={handleReviewRequest}
+                              onSessionChange={handleSessionChange}
+                              onHandoff={(result) => void handleHandoff(result)}
+                              onInspect={handleInspect}
+                            />
+                          </Suspense>
                           {sessionError && (
                             <div className={styles.canvasNotice} role="alert">
                               Не удалось загрузить сессию: {sessionError}
@@ -1712,37 +2002,25 @@ export function App() {
                       )}
                 </div>
               </div>
-              <div className={styles.zoomDock} aria-label="Масштаб и навигация">
-                <button type="button" onClick={() => panCanvas(-1)} aria-label="Сдвинуть канвас влево" title="Сдвинуть влево">
-                  ‹
-                </button>
-                <button type="button" onClick={() => zoomBy(-0.05)} aria-label="Уменьшить масштаб" title="Уменьшить">
-                  <StudioIcon name="zoom-out" />
-                </button>
-                <span>{Math.round(canvasZoom * 100)}%</span>
-                <button type="button" onClick={() => zoomBy(0.05)} aria-label="Увеличить масштаб" title="Увеличить">
-                  <StudioIcon name="zoom-in" />
-                </button>
-                <button type="button" onClick={() => panCanvas(1)} aria-label="Сдвинуть канвас вправо" title="Сдвинуть вправо">
-                  ›
-                </button>
-                <button type="button" className={styles.zoomReset} onClick={resetCanvas}>Fit</button>
-              </div>
+              {activeSession && (
+                <div className={styles.zoomDock} aria-label="Масштаб и навигация">
+                  <button type="button" onClick={() => panCanvas(-1)} aria-label="Сдвинуть канвас влево" title="Сдвинуть влево">
+                    ‹
+                  </button>
+                  <button type="button" onClick={() => zoomBy(-0.05)} aria-label="Уменьшить масштаб" title="Уменьшить">
+                    <StudioIcon name="zoom-out" />
+                  </button>
+                  <span>{Math.round(canvasZoom * 100)}%</span>
+                  <button type="button" onClick={() => zoomBy(0.05)} aria-label="Увеличить масштаб" title="Увеличить">
+                    <StudioIcon name="zoom-in" />
+                  </button>
+                  <button type="button" onClick={() => panCanvas(1)} aria-label="Сдвинуть канвас вправо" title="Сдвинуть вправо">
+                    ›
+                  </button>
+                  <button type="button" className={styles.zoomReset} onClick={resetCanvas} title="Вернуть масштаб и прокрутку">Сброс</button>
+                </div>
+              )}
             </div>
-            <AiCompanion
-              key={companionKey}
-              open={companionOpen}
-              compact={false}
-              onClose={() => setCompanionOpen(false)}
-              appId={activeApp}
-              appName={application.name}
-              viewName={canvasMode === 'primary' ? viewLabels.primary : viewLabels.alternate}
-              conversationTitle={conversation.title}
-              session={companionSession}
-              status={activeStatus ?? null}
-              onOpenChat={() => setChatOpen(true)}
-              onReview={reviewRequest.current}
-            />
             </div>
 
           </>
@@ -1753,23 +2031,40 @@ export function App() {
         <>
           <button
             type="button"
-            className={`${styles.drawerScrim} ${companionOpen ? styles.drawerScrimBeside : ''}`}
-            aria-label="Закрыть чат"
+            className={styles.drawerScrim}
+            aria-label="Закрыть ассистента"
             onClick={() => setChatOpen(false)}
           />
-          <section className={styles.chatDrawer} id="studio-chat" aria-label="Чат">
+          <section className={styles.chatDrawer} id="studio-chat" aria-label="Ассистент">
             <header className={styles.drawerHeader}>
               <div>
-                <span className={styles.eyebrow}>Чат диалога</span>
+                <span className={styles.eyebrow}>Ассистент</span>
                 <h2>Studio</h2>
               </div>
               <div className={styles.drawerHeaderActions}>
                 <span className={styles.chatCount}>{conversation.messages.length}</span>
-                <button type="button" className={styles.iconButton} onClick={() => setChatOpen(false)} aria-label="Закрыть чат">
+                <button type="button" className={styles.iconButton} onClick={() => setChatOpen(false)} aria-label="Закрыть ассистента">
                   <StudioIcon name="close" />
                 </button>
               </div>
             </header>
+            <div className={styles.assistantContext} aria-label="Открытая сессия mini-app">
+              <span className={styles.contextChip}>{application.name}</span>
+              {activeSession ? (
+                <>
+                  <span className={styles.contextMeta}>
+                    {activeSession.session_id.slice(0, 8)} · v{activeSession.state_version}
+                  </span>
+                  <span className={styles.contextMeta}>
+                    {canvasMode === 'primary' ? viewLabels.primary : viewLabels.alternate}
+                  </span>
+                </>
+              ) : (
+                <span className={styles.contextMuted}>
+                  mini-app не открыт — ассистент опирается на историю диалога
+                </span>
+              )}
+            </div>
             <div className={styles.messages}>
               {conversation.loading && <p className={styles.notice} role="status">Загружаю историю диалога…</p>}
               {conversation.error && (
@@ -1780,33 +2075,36 @@ export function App() {
               )}
               {conversation.messages.length === 0 && !conversation.loading && (
                 <div className={styles.welcome}>
-                  <span className={styles.eyebrow}>Новый диалог</span>
-                  <h3>Что нужно сделать?</h3>
-                  <p>Напишите запрос или выберите сценарий ниже. Маршрутизатор выберет mini-app автоматически.</p>
+                  <h3>Опишите задачу</h3>
+                  <p>
+                    Studio подберёт mini-app и соберёт интерфейс. Приложите файл
+                    (CSV, JSON, MD, TXT) или откройте готовый сценарий кнопкой «Открыть».
+                  </p>
                   <ul className={styles.actionCards} aria-label="Быстрые сценарии">
                     {QUICK_STARTS.map((start) => (
                       <li key={start.appId} className={styles.actionCard}>
-                        <span className={styles.suggestionIcon}><StudioIcon name={start.appId} /></span>
-                        <span className={styles.actionCardBody}>
-                          <strong>{start.title}</strong>
-                          <span className={styles.actionCardBlurb}>{start.blurb}</span>
-                        </span>
-                        <span className={styles.actionCardButtons}>
-                          <button
-                            type="button"
-                            className={styles.actionPrimary}
-                            onClick={() => applyQuickStart(start)}
-                          >
-                            Заполнить запрос
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.actionSecondary}
-                            onClick={() => launchQuickStart(start)}
-                          >
-                            Открыть ↗
-                          </button>
-                        </span>
+                        <button
+                          type="button"
+                          className={styles.actionCardMain}
+                          onClick={() => applyQuickStart(start)}
+                          title="Подставить запрос в поле ввода"
+                        >
+                          <span className={styles.suggestionIcon}><StudioIcon name={appIconName(start.appId)} /></span>
+                          <span className={styles.actionCardBody}>
+                            <strong>{start.title}</strong>
+                            <span className={styles.actionCardBlurb}>{start.blurb}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.actionOpen}
+                          aria-label={`Открыть ${start.title} сразу`}
+                          title="Открыть mini-app сразу"
+                          onClick={() => launchQuickStart(start)}
+                        >
+                          <span>Открыть</span>
+                          <StudioIcon name="arrow-up-right" />
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -1821,8 +2119,21 @@ export function App() {
                       className={`${styles.message} ${message.role === 'user' ? styles.userMessage : ''} ${message.id === highlightedMessageId ? styles.selectedMessage : ''}`}
                     >
                       <strong>{message.role === 'user' ? 'Вы' : 'Studio'}</strong>
-                      <p>{message.content}</p>
-                      {message.route && <RouteMeta route={message.route} />}
+                      {message.content && <p>{message.content}</p>}
+                      {message.attachments && message.attachments.length > 0 && (
+                        <ul className={styles.messageAttachments} aria-label="Вложения">
+                          {message.attachments.map((file) => (
+                            <li key={file.name}>
+                              <StudioIcon name="paperclip" />
+                              <span>{file.name}</span>
+                              <em>{formatBytes(file.size)}</em>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {message.agent && (
+                        <AgentRunCard run={message.agent} onReview={reviewRequest.current} />
+                      )}
                       {app && (
                         <div className={styles.launchCard}>
                           <div>
@@ -1837,7 +2148,7 @@ export function App() {
                             className={styles.launchButton}
                             onClick={() => openApp(app.appId, message.sessionId ?? null)}
                           >
-                            Открыть mini-app ↗
+                            {message.kind === 'no_session' ? 'Создать сессию' : 'Открыть'}
                           </button>
                         </div>
                       )}
@@ -1868,11 +2179,70 @@ export function App() {
                   );
                 })}
               </div>
-              <div ref={endOfMessages} />
+            <div ref={endOfMessages} />
             </div>
-            <form className={styles.composer} onSubmit={sendMessage}>
-              <label className={styles.composerLabel} htmlFor="message">Сообщение для Studio</label>
+            <div className={styles.modeSwitch} role="group" aria-label="Режим ассистента">
+              <button
+                type="button"
+                aria-pressed={assistantMode === 'ask'}
+                onClick={() => setAssistantMode('ask')}
+                title="Ответить и помочь, не меняя mini-app"
+              >
+                Спросить
+              </button>
+              <button
+                type="button"
+                aria-pressed={assistantMode === 'act'}
+                onClick={() => setAssistantMode('act')}
+                title="Поручить Studio выполнить действие в подходящем mini-app"
+              >
+                Изменить
+              </button>
+              <span className={styles.modeHint}>
+                {assistantMode === 'act'
+                  ? activeSession
+                    ? 'Studio выберет mini-app по запросу и применит безопасные правки; критические попросит подтвердить.'
+                    : 'Studio выберет mini-app по запросу. Если сессии ещё нет, покажу карточку запуска.'
+                  : 'Ответ без изменений в mini-app.'}
+              </span>
+            </div>
+            <form className={styles.composer} onSubmit={sendTurn}>
+              <label className={styles.composerLabel} htmlFor="message">
+                {assistantMode === 'act'
+                  ? 'Задача агенту · mini-app выберет маршрут'
+                  : 'Сообщение для Studio'}
+              </label>
+              {pendingAttachments.length > 0 && (
+                <ul className={styles.pendingAttachments} aria-label="Приложенные файлы">
+                  {pendingAttachments.map((file) => (
+                    <li key={`${file.name}-${file.size}`}>
+                      <StudioIcon name="paperclip" />
+                      <span>{file.name}</span>
+                      <em>{formatBytes(file.size)}</em>
+                      <button
+                        type="button"
+                        aria-label={`Убрать ${file.name}`}
+                        onClick={() => removeAttachment(file.name)}
+                      >
+                        <StudioIcon name="close" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {attachmentError && <p className={styles.attachError} role="alert">{attachmentError}</p>}
               <div>
+                <label className={styles.attachButton} title="Приложить файл: CSV, JSON, MD или TXT">
+                  <StudioIcon name="paperclip" />
+                  <span className={styles.srOnly}>Приложить файл</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept={ATTACHMENT_ACCEPT}
+                    disabled={sending || conversation.loading}
+                    onChange={(event) => void attachFiles(event.target.files)}
+                  />
+                </label>
                 <textarea
                   ref={composerRef}
                   id="message"
@@ -1882,7 +2252,9 @@ export function App() {
                   rows={2}
                   disabled={sending || conversation.loading}
                   onChange={(event) => setDraft(event.target.value)}
-                  placeholder="Например, сравни продажи за два месяца…"
+                  placeholder={assistantMode === 'act'
+                    ? 'Например, добавь подготовку к теории вероятностей на 5 дней…'
+                    : 'Например, сравни продажи за два месяца или разбери приложенный CSV…'}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                       event.preventDefault();
@@ -1890,11 +2262,19 @@ export function App() {
                     }
                   }}
                 />
-                <button type="submit" disabled={!draft.trim() || sending || conversation.loading} aria-label="Отправить сообщение">
-                  <StudioIcon name="send" />
+                <button
+                  type="submit"
+                  disabled={(!draft.trim() && pendingAttachments.length === 0) || sending || conversation.loading}
+                  aria-label={assistantMode === 'act' ? 'Поручить агенту' : 'Отправить сообщение'}
+                >
+                  <StudioIcon name={assistantMode === 'act' ? 'sparkle' : 'send'} />
                 </button>
               </div>
-              <small>Enter — отправить, Shift + Enter — новая строка</small>
+              <small>
+                {assistantMode === 'act'
+                  ? 'Enter — поручить, Shift + Enter — новая строка'
+                  : 'Enter — отправить, Shift + Enter — новая строка'}
+              </small>
             </form>
           </section>
         </>
@@ -1912,22 +2292,6 @@ export function App() {
         agents={agentsStatus}
         onRestored={refreshActiveSession}
         onClose={() => setInspectorOpen(false)}
-      />
-
-      <OnboardingTour
-        open={tourOpen}
-        scenarios={QUICK_STARTS}
-        onSelectScenario={(scenario) => {
-          setTourOpen(false);
-          const start = QUICK_STARTS.find((item) => item.appId === scenario.appId);
-          if (start) applyQuickStart(start);
-          setChatOpen(true);
-        }}
-        onOpenInspector={() => {
-          setTourOpen(false);
-          setInspectorOpen(true);
-        }}
-        onClose={() => setTourOpen(false)}
       />
 
       {settingsOpen && (
@@ -1949,7 +2313,7 @@ export function App() {
               setAccent={setAccent}
               onReplayTour={() => {
                 setSettingsOpen(false);
-                setTourOpen(true);
+                openAssistant();
               }}
               onClose={() => setSettingsOpen(false)}
             />

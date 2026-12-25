@@ -17,4 +17,25 @@ export default defineConfig({
       '/api': { target: proxyTarget, changeOrigin: false },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep vendor code out of the application chunk. Mini-app surfaces are
+        // already lazy-loaded by `apps/registry.ts`, so every chunk stays below
+        // the 500 kB warning threshold and initial load ships the shell only.
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('/ajv/') || id.includes('\\ajv\\')) return 'ajv';
+          if (
+            id.includes('/react/') ||
+            id.includes('/react-dom/') ||
+            id.includes('/scheduler/')
+          ) {
+            return 'react';
+          }
+          return 'vendor';
+        },
+      },
+    },
+  },
 });

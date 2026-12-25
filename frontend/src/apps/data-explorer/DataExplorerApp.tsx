@@ -10,6 +10,8 @@ import {
 import type { DataExplorerSession } from '../../api/types';
 import type { Inspection } from '../../renderer/schema';
 import { SchemaRenderer, type UIAction } from '../../renderer/SchemaRenderer';
+import { ActionsMenu } from '../ActionsMenu';
+import { FormModal } from '../FormModal';
 import { MiniAppScaffold } from '../MiniAppScaffold';
 import shared from '../apps.module.css';
 import {
@@ -153,6 +155,12 @@ function DataExplorerSessionView(props: SessionProps) {
   const [savedVersion, setSavedVersion] = useState(session.state_version);
   /** The one form opened from the tools row (it sits right above the table). */
   const [panel, setPanel] = useState<DataExplorerPanel | null>(null);
+  const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
+
+  // Errors are scoped to the open form; a new panel starts clean.
+  useEffect(() => {
+    if (panel) setActionError(null);
+  }, [panel]);
 
   const [saving, setSaving] = useState(false);
   const [handingOff, setHandingOff] = useState(false);
@@ -331,6 +339,11 @@ function DataExplorerSessionView(props: SessionProps) {
     }
     setConfig(result.config);
     if (result.notice) setNotice(result.notice);
+    // Forms that finish their job close themselves; pickers stay open until
+    // the user presses their own submit button.
+    if (action.action === 'add_formula' || action.action === 'apply_what_if' || action.action === 'reset') {
+      setPanel(null);
+    }
   }
 
   function exportSnapshot() {
@@ -422,14 +435,25 @@ function DataExplorerSessionView(props: SessionProps) {
         >
           {handingOff ? 'Возвращаю итог…' : 'Вернуть итог в чат'}
         </button>
-        <button
-          type="button"
-          onClick={() => handleAction({ app_id: 'data-explorer', action: 'export', payload: {} })}
-          disabled={dirty}
-          title={dirty ? 'Сначала сохраните конфигурацию' : 'Скачать снимок данных'}
-        >
-          Экспорт
-        </button>
+        <ActionsMenu
+          label="Ещё"
+          items={[
+            {
+              id: 'export',
+              label: 'Экспорт снимка',
+              hint: dirty ? 'Сначала сохраните конфигурацию' : 'Скачать JSON с текущими данными',
+              disabled: dirty,
+              onSelect: () => setExportConfirmOpen(true),
+            },
+            {
+              id: 'reset',
+              label: 'Сбросить настройки',
+              hint: 'Вернуть фильтры, группировку и what-if к исходным',
+              danger: true,
+              onSelect: () => setPanel('reset'),
+            },
+          ]}
+        />
       </div>
 
       {/* Filtering, grouping and derived columns live on the table they change. */}
@@ -464,43 +488,67 @@ function DataExplorerSessionView(props: SessionProps) {
             >
               + Вычисляемая
             </button>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'what-if'}
-              onClick={() => setPanel((value) => (value === 'what-if' ? null : 'what-if'))}
-            >
-              What-If
-            </button>
           </span>
-          <button
-            type="button"
-            className={styles.toolButton}
-            aria-expanded={panel === 'reset'}
-            onClick={() => setPanel((value) => (value === 'reset' ? null : 'reset'))}
-          >
-            Сбросить
-          </button>
         </div>
-        <span className={styles.savedHint}>
-          {(config.formulas ?? []).length > 0
-            ? `Свои колонки: ${(config.formulas ?? []).map((item) => item.name).join(', ')}`
-            : 'Исходные данные не изменяются'}
-        </span>
+        {(config.formulas ?? []).length > 0 && (
+          <span className={styles.savedHint}>
+            Свои колонки: {(config.formulas ?? []).map((item) => item.name).join(', ')}
+          </span>
+        )}
       </div>
 
       {panelSchema && panel && (
-        <div className={styles.formsPanel} data-panel={panel}>
-          <div className={styles.formsPanelBar}>
-            <span>{PANEL_TITLES[panel]}</span>
-            <button type="button" onClick={() => setPanel(null)}>Закрыть</button>
-          </div>
+        <FormModal
+          open
+          eyebrow="Data Explorer"
+          title={PANEL_TITLES[panel]}
+          size="wide"
+          panel={panel}
+          error={actionError}
+          onClose={() => setPanel(null)}
+        >
           <SchemaRenderer
             schema={panelSchema}
             onAction={handleAction}
             onInspect={handleSchemaInspection}
           />
-        </div>
+        </FormModal>
+      )}
+
+      {exportConfirmOpen && (
+        <FormModal
+          open
+          eyebrow="Confirmation Gate"
+          title="Экспортировать снимок?"
+          onClose={() => setExportConfirmOpen(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setExportConfirmOpen(false)}
+                data-autofocus
+              >
+                Отклонить
+              </button>
+              <button
+                type="button"
+                className={styles.primary}
+                data-variant="primary"
+                onClick={() => {
+                  setExportConfirmOpen(false);
+                  exportSnapshot();
+                }}
+              >
+                Экспортировать
+              </button>
+            </>
+          }
+        >
+          <p>
+            Будет скачан JSON с текущими агрегатами и строками. Исходные данные
+            и сохранённая конфигурация не изменятся.
+          </p>
+        </FormModal>
       )}
 
       {notice && <p className={shared.status} role="status">{notice}</p>}
@@ -535,20 +583,6 @@ function DataExplorerSessionView(props: SessionProps) {
           mode={props.displayMode === 'alternate' ? 'chart' : 'table'}
           onAction={handleAction}
         />
-      )}
-
-      {panelSchema && panel && (
-        <div className={styles.formsPanel} data-panel={panel}>
-          <div className={styles.formsPanelBar}>
-            <span>{PANEL_TITLES[panel]}</span>
-            <button type="button" onClick={() => setPanel(null)}>Закрыть</button>
-          </div>
-          <SchemaRenderer
-            schema={panelSchema}
-            onAction={handleAction}
-            onInspect={handleSchemaInspection}
-          />
-        </div>
       )}
     </section>
   );

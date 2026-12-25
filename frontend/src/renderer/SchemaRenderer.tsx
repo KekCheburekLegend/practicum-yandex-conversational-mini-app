@@ -47,14 +47,22 @@ function graphViewBox(layout: PositionedGraphNode[]) {
 function Filter({ node, emit }: PrimitiveProps) {
   const setField = useContext(FormFields);
   const initial = node.component_type === 'filter' ? node.props.value : undefined;
+  const fieldName = node.component_type === 'filter'
+    ? node.props.name ?? node.props.action
+    : '';
   const selected = useRef(initial);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  // Keep the visible value in sync when the host preselects something else
+  // (e.g. "Подтвердить" on another card while this form is already open).
   useEffect(() => {
-    if (node.component_type === 'filter' && initial !== undefined) {
-      setField?.(node.props.name ?? node.props.action, initial);
-    }
-  }, [initial, setField, node]);  if (node.component_type !== 'filter') return null;
+    if (initial === undefined) return;
+    selected.current = initial;
+    setField?.(fieldName, initial);
+    if (selectRef.current) selectRef.current.value = initial;
+  }, [initial, fieldName, setField]);
+  if (node.component_type !== 'filter') return null;
   return <label className={styles.field}>
-    {node.props.label}<select defaultValue={selected.current ?? ''} onChange={event => {
+    {node.props.label}<select ref={selectRef} defaultValue={selected.current ?? ''} onChange={event => {
       setField?.(node.props.name ?? node.props.action, event.target.value);
       emit(node.props.action, { value: event.target.value });
     }}>
@@ -76,7 +84,13 @@ function Input({ node }: PrimitiveProps) {
   const isInput = node.component_type === 'input';
   const fieldName = isInput ? node.props.name : '';
   const fieldType = isInput ? node.props.type : 'text';
-  const [value, setValue] = useState(() => isInput && node.props.value !== undefined ? String(node.props.value) : '');
+  const initialValue = isInput ? node.props.value : undefined;
+  const [value, setValue] = useState(() => initialValue !== undefined ? String(initialValue) : '');
+  // A host preselect (claim picked on a card) can change while the form is
+  // open; mirror it into the field instead of keeping the old text.
+  useEffect(() => {
+    if (initialValue !== undefined) setValue(String(initialValue));
+  }, [initialValue]);
   useEffect(() => {
     if (isInput && setField) setField(fieldName, parseInputValue(fieldType, value));
   }, [isInput, setField, fieldName, fieldType, value]);
@@ -84,6 +98,9 @@ function Input({ node }: PrimitiveProps) {
   return <label className={styles.field}>
     {node.props.label}
     <input type={node.props.type} name={node.props.name} value={value}
+      autoComplete="off"
+      inputMode={node.props.type === 'number' ? 'decimal' : undefined}
+      spellCheck={false}
       placeholder={node.props.placeholder} min={node.props.min} max={node.props.max}
       step={node.props.step} required={node.props.required}
       onChange={event => setValue(event.target.value)} />
@@ -92,9 +109,19 @@ function Input({ node }: PrimitiveProps) {
 
 function Form({ node, children, emit }: PrimitiveProps) {
   const fields = useRef<Record<string, FormValue>>(Object.create(null));
+  // Stable identity matters: a fresh function on every render re-ran the
+  // filter sync effect, which reset the user's choice to the preselected value.
+  const setField = useMemo(() => (name: string, value: FormValue) => {
+    fields.current[name] = value;
+  }, []);
   if (node.component_type !== 'form') return null;
-  return <FormFields.Provider value={(name, value) => { fields.current[name] = value; }}>
-    <section role="group" aria-label={node.props.label} className={styles.card}>{children}
+  return <FormFields.Provider value={setField}>
+    <section
+      role="group"
+      aria-label={node.props.label}
+      className={styles.card}
+      data-action={node.props.action}
+    >{children}
       <button type="button" onClick={() => emit(node.props.action, { ...fields.current })}>{node.props.label}</button>
     </section>
   </FormFields.Provider>;

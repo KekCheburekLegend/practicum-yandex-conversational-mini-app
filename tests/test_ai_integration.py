@@ -11,6 +11,7 @@ from services.agent_hub import (
     AgentSessionContext,
     OpenAICompatibleAgent,
     OpenAISDKAgent,
+    _env_positive_float,
     manifest_to_openai_tools,
 )
 from services.ai_client import (
@@ -122,6 +123,18 @@ def test_config_from_env_requires_key_for_official_endpoint_and_allows_local():
         {"AI_ENABLED": "false", "OPENAI_API_KEY": "sk-test", "OPENAI_BASE_URL": "https://api.openai.com/v1"}
     )
     assert disabled.enabled is False
+
+
+def test_agent_api_timeout_is_read_from_env_and_falls_back(monkeypatch):
+    monkeypatch.delenv("AGENT_API_TIMEOUT_SECONDS", raising=False)
+    assert _env_positive_float("AGENT_API_TIMEOUT_SECONDS", 60.0) == 60.0
+
+    monkeypatch.setenv("AGENT_API_TIMEOUT_SECONDS", "45.5")
+    assert _env_positive_float("AGENT_API_TIMEOUT_SECONDS", 60.0) == 45.5
+
+    for broken in ("", "abc", "0", "-5"):
+        monkeypatch.setenv("AGENT_API_TIMEOUT_SECONDS", broken)
+        assert _env_positive_float("AGENT_API_TIMEOUT_SECONDS", 60.0) == 60.0
 
 
 def test_config_parses_extra_body():

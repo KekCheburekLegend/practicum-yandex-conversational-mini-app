@@ -332,32 +332,46 @@ function addEvidenceForm(board: Board): Node {
   ]);
 }
 
-function addLinkForm(board: Board): Node {
+function addLinkForm(
+  board: Board,
+  focusClaimId?: string | null,
+  relation?: 'supports' | 'contradicts',
+): Node {
   const claimHint = board.claims.map((claim) => `${claim.id} — ${clip(claim.text, 180)}`).join('; ');
   const evidenceHint = board.evidence
     .map((item) => `${item.id} — ${clip(item.excerpt, 120)}`)
     .join('; ');
+  const fromOptions = [
+    ...board.evidence.map((item) => item.id),
+    ...board.claims.map((claim) => claim.id),
+  ].filter((id, index, all) => all.indexOf(id) === index);
   return form('Добавить связь', 'add_link', [
-    textNode(`Утверждения: ${clip(claimHint, 3000)}`),
     textNode(`Доказательства: ${clip(evidenceHint, 3000)}`),
-    filter('Тип начала связи', 'from_type', ['evidence', 'claim'], 'select_link_from_type'),
-    input('ID начала связи', 'from_id', 'text', {
-      placeholder: 'day-results или summer-heat',
-      required: true,
-    }),
+    textNode(`Утверждения: ${clip(claimHint, 3000)}`),
+    filter(
+      'Начало связи: доказательство или утверждение',
+      'from_id',
+      fromOptions,
+      'select_link_from_id',
+    ),
     filter(
       'Утверждение-цель',
       'to_claim_id',
       board.claims.map((claim) => claim.id),
       'select_link_to_claim',
+      focusClaimId ?? undefined,
     ),
     filter(
       'Отношение',
       'relation',
       ['supports', 'contradicts'],
       'select_link_relation',
+      relation,
     ),
-    textNode('Связь claim → claim допустима только как contradicts.'),
+    textNode(
+      'supports — доказательство подтверждает цель. contradicts — доказательство или утверждение противоречит цели.',
+    ),
+    textNode('Связь между утверждениями допустима только как contradicts.'),
   ]);
 }
 
@@ -365,6 +379,7 @@ function resolutionForm(
   board: Board,
   contradictions: BoardLink[],
   part?: { index: number; total: number },
+  focusLinkId?: string | null,
 ): Node {
   const hint = contradictions
     .map((link) => {
@@ -382,6 +397,7 @@ function resolutionForm(
       'link_id',
       contradictions.map((link) => link.id),
       'select_resolution_link',
+      focusLinkId ?? undefined,
     ),
     input('Примечание к решению', 'note', 'text', {
       placeholder: 'Почему противоречие можно считать снятым',
@@ -470,6 +486,10 @@ export type ResearchBoardPanelInput = {
   board: Board;
   panel: ResearchBoardPanel;
   focusClaimId?: string | null;
+  /** Preselects the contradiction link in the resolution form. */
+  focusLinkId?: string | null;
+  /** Card "Подтвердить"/"Оспорить": preselects the target claim and relation. */
+  linkRelation?: 'supports' | 'contradicts';
   /** Sketch editor on a card: new wording typed in place. */
   draftText?: string;
 };
@@ -493,7 +513,7 @@ export function readOpenFormFields(): Record<string, string> {
 }
 
 export function buildResearchBoardPanel(options: ResearchBoardPanelInput): UISchema {
-  const { board, panel, focusClaimId, draftText } = options;
+  const { board, panel, focusClaimId, focusLinkId, linkRelation, draftText } = options;
   const contradicts = board.links.filter((link) => link.relation === 'contradicts');
   const preview = buildHandoffPreview(board);
   const nodes: Node[] = [];
@@ -535,7 +555,7 @@ export function buildResearchBoardPanel(options: ResearchBoardPanelInput): UISch
         nodes.push(textNode('Сначала добавьте утверждение.'));
         break;
       }
-      nodes.push(addLinkForm(board));
+      nodes.push(addLinkForm(board, focusClaimId, linkRelation));
       break;
     case 'resolve':
       if (contradicts.length === 0) {
@@ -548,6 +568,7 @@ export function buildResearchBoardPanel(options: ResearchBoardPanelInput): UISch
             board,
             group,
             groups.length > 1 ? { index: index + 1, total: groups.length } : undefined,
+            focusLinkId,
           ),
         );
       });

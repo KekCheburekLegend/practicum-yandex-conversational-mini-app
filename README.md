@@ -25,6 +25,14 @@
 
 Chat Shell открывает Research Board, Project Planner и Data Explorer в одном интерфейсе и показывает итог работы mini-app в чате. Платформа работает автономно, без обязательной или официальной интеграции с ChatGPT или OpenAI.
 
+## Расширяемость
+
+Mini-app не перечислены в общем файле: backend обнаруживает
+`backend/<app>/plugin.py`, frontend — `frontend/src/apps/<app>/app.config.ts`
+и `entry.tsx`. Вкладка, стартовая карточка, launch endpoint, загрузка
+состояния и handoff появляются из этого описания. Пошаговая инструкция:
+[docs/extending-mini-apps.md](docs/extending-mini-apps.md).
+
 ### DevOps
 * **CI/CD**
 * **Docker**
@@ -35,6 +43,7 @@ Chat Shell открывает Research Board, Project Planner и Data Explorer �
 
 ## AI-интеграция (опционально)
 
-ИИ-соавтор mini-app (`/api/v1/agents/collaborate`) включается переменными
-окружения. Без ключа приложение работает в детерминированном режиме. Настройка,
-примеры и ограничения: [docs/ai-integration.md](docs/ai-integration.md).
+ИИ-соавтор mini-app (`/api/v1/assistant` → `/api/v1/agents/collaborate`)
+включается переменными окружения. Без ключа приложение работает в
+детерминированном режиме. Настройка, примеры и ограничения:
+[docs/ai-integration.md](docs/ai-integration.md).

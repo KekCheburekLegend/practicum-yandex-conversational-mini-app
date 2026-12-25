@@ -1,0 +1,26 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  color: var(--muted, #8b9298);
+  background: color-mix(in srgb, var(--surface, #121414) 55%, transparent);
+  border: 1px solid var(--border, #24282a);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 9.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.button:hover {
+  color: var(--text, #e6e8ea);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, transparent);
+}
+.button:focus-visible {
+  outline: 2px solid var(--accent, #5e6ad2);
+  outline-offset: 1px;
+}
+.button svg {
+  width: 12px;
+  height: 12px;
+}

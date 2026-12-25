@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   findConflictsForTask,
   type PlannerAssessment,
@@ -7,6 +7,8 @@ import {
   type ScheduledTask,
 } from '../../engines/projectPlanner';
 import { canvasScaleOf, usePointerDrag } from '../usePointerDrag';
+import { CanvasFullscreenButton } from '../CanvasFullscreenButton';
+import { useFullscreen } from '../useFullscreen';
 import { placeTask, placementNotice } from './canvasEdit';
 import { daysFromPixels, previewSpan, type TimelineDragMode } from './timelineDrag';
 import styles from './planner-canvas.module.css';
@@ -140,8 +142,8 @@ function Timeline({
   const selectedConflicts = selectedTaskId
     ? findConflictsForTask(assessment, selectedTaskId)
     : [];
-  /** Bar being carried with native drag (a cross-row "place after" gesture). */
-  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  /** Row highlighted while a bar is dragged over it (a cross-row "place after" gesture). */
+  const [dropRowId, setDropRowId] = useState<string | null>(null);
 
   /**
    * Drops `taskId` on `startDay` by re-linking it (see `canvasEdit.placeTask`):
@@ -151,7 +153,7 @@ function Timeline({
   function placeOnDay(taskId: string, startDay: number) {
     const target = taskById.get(taskId);
     if (!target) return;
-    setDragTaskId(null);
+    setDropRowId(null);
     const placement = placeTask(plan, taskId, startDay);
     if (!placement.ok) {
       onNotice?.(placementNotice(plan, taskId, placement, startDay));
@@ -164,6 +166,17 @@ function Timeline({
     // The parent persists every replaced link together; its own notice reports
     // the saved start day, so a stale "nothing changed" message never wins.
     onBatchEdit?.(plan, placement.links);
+  }
+
+  /**
+   * Cross-row gesture: dropping a bar on another task's row means "start when
+   * that row starts". `placeTask` then re-links the dragged task, so the move
+   * is persisted through the same path as a horizontal drag.
+   */
+  function placeOnRow(taskId: string, rowTaskId: string) {
+    const row = taskById.get(rowTaskId);
+    if (!row || rowTaskId === taskId) return;
+    placeOnDay(taskId, row.start_day);
   }
 
   function resizeTask(id: string, direction: 1 | -1) {
@@ -179,21 +192,6 @@ function Timeline({
     if (!task) return;
     placeOnDay(id, task.start_day + direction);
   }
-
-  useEffect(() => {
-    // In-app drags (not pointer gestures) should snap even though the runtime
-    // does not know we are looking for new positions.
-    if (!dragTaskId) return undefined;
-    function clear() {
-      setDragTaskId(null);
-    }
-    window.addEventListener('dragend', clear);
-    window.addEventListener('pointerdown', clear);
-    return () => {
-      window.removeEventListener('dragend', clear);
-      window.removeEventListener('pointerdown', clear);
-    };
-  }, [dragTaskId]);
 
   return (
     <section className={styles.canvas} aria-label="Диаграмма Ганта">
@@ -228,7 +226,8 @@ function Timeline({
               className={styles.headerAction}
               onClick={() => onFocusForm?.('add')}
               title="Добавить задачу (откроется форма)"
-              disabled={disabled}
+              // No handler must look disabled, not silently swallow a click.
+              disabled={disabled || !onFocusForm}
             >
               + Задача
             </button>
@@ -237,7 +236,7 @@ function Timeline({
               className={styles.headerAction}
               onClick={() => onLinkPanel?.('add', null)}
               title="Связать две задачи"
-              disabled={disabled || plan.tasks.length < 2}
+              disabled={disabled || !onLinkPanel || plan.tasks.length < 2}
             >
               + Связь
             </button>
@@ -247,7 +246,7 @@ function Timeline({
                 className={styles.headerAction}
                 onClick={() => onLinkPanel?.('remove', focusLink)}
                 title="Удалить зависимость"
-                disabled={disabled}
+                disabled={disabled || !onLinkPanel}
               >
                 − Связь
               </button>
@@ -263,7 +262,7 @@ function Timeline({
       )}
 
       <p className={styles.editHint} title="Тяните полосу, чтобы сменить дату (связь пересчитается). Правый край меняет длительность.">
-        Потяните полосу · правый край — длительность · Shift + ←/→ — сдвиг
+        Потяните полосу · правый край — длительность · двойной клик — изменить · Shift + ←/→ — сдвиг
       </p>
 
       {linkPanel && (
@@ -404,9 +403,9 @@ function Timeline({
                       selected={task.id === selectedTaskId}
                       disabled={disabled}
                       pinned={plan.dependencies.every((dep) => dep.to_task_id !== task.id)}
-                      dragging={dragTaskId === task.id}
-                      onDragStart={() => setDragTaskId(task.id)}
-                      onPlaceLink={(carriedId) => placeOnDay(carriedId, task.start_day)}
+                      dropTarget={dropRowId === task.id}
+                      onHoverRow={setDropRowId}
+                      onPlaceOnRow={placeOnRow}
                       onSelect={onSelectTask}
                       onOpen={onOpenTask}
                       onResize={(days) => {
@@ -427,7 +426,9 @@ function Timeline({
             })}
             {tasks.length === 0 && (
               <p className={styles.empty}>
-                По выбранному фильтру задач нет.{' '}
+                {plan.tasks.length === 0
+                  ? 'План пуст — добавьте первую задачу.'
+                  : 'По выбранному фильтру задач нет.'}{' '}
                 <button type="button" className={styles.emptyAction} onClick={() => onFocusForm?.('add')}>
                   Добавить задачу
                 </button>
@@ -473,9 +474,9 @@ function TimelineBar({
   selected,
   disabled,
   pinned,
-  dragging,
-  onDragStart,
-  onPlaceLink,
+  dropTarget,
+  onHoverRow,
+  onPlaceOnRow,
   onSelect,
   onOpen,
   onResize,
@@ -490,11 +491,11 @@ function TimelineBar({
   disabled?: boolean;
   /** No predecessor link to move along: the start day cannot be dragged. */
   pinned: boolean;
-  /** Another row carries this bar in a native drag. */
-  dragging: boolean;
-  onDragStart: () => void;
-  /** A bar was dropped onto this one: start `carriedId` on this row's day. */
-  onPlaceLink: (carriedId: string) => void;
+  /** Another bar is hovering this row as its drop target. */
+  dropTarget: boolean;
+  onHoverRow: (rowTaskId: string | null) => void;
+  /** A bar was dropped on this row: start `carrierId` at this row's start day. */
+  onPlaceOnRow: (carrierId: string, rowTaskId: string) => void;
   onSelect: (taskId: string) => void;
   onOpen?: (taskId: string) => void;
   onResize: (days: number) => void;
@@ -504,15 +505,24 @@ function TimelineBar({
   onArrowMove: (direction: 1 | -1) => void;
 }) {
   const [preview, setPreview] = useState<{ start: number; duration: number } | null>(null);
-  const [drop, setDrop] = useState(false);
   const trackRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef<TimelineDragMode>('move');
   const previewRef = useRef<{ start: number; duration: number } | null>(null);
+  /** Viewport point where the press started, for cross-row hit testing. */
+  const pressRef = useRef<{ x: number; y: number } | null>(null);
 
   function dayDelta(dx: number): number {
     // The drag delta and the track rect are both viewport pixels, so the ratio
     // stays correct at any canvas zoom.
     return daysFromPixels(dx, trackRef.current?.getBoundingClientRect().width ?? 0, totalDays);
+  }
+
+  /** Task row under a viewport point; every track carries its task id. */
+  function rowUnder(clientX: number, clientY: number): string | null {
+    if (typeof document.elementFromPoint !== 'function') return null;
+    const element = document.elementFromPoint(clientX, clientY);
+    const row = element instanceof Element ? element.closest<HTMLElement>('[data-row-task]') : null;
+    return row?.dataset.rowTask ?? null;
   }
 
   /**
@@ -537,18 +547,33 @@ function TimelineBar({
       const target = event.target as HTMLElement;
       modeRef.current =
         target.closest('[data-edge="true"]') !== null ? 'resize' : 'move';
+      pressRef.current = { x: event.clientX, y: event.clientY };
       update(previewSpan(task, modeRef.current, 0));
     },
-    onMove: ({ dx }) => update(previewSpan(task, modeRef.current, dayDelta(dx))),
+    onMove: ({ dx, dy }) => {
+      update(previewSpan(task, modeRef.current, dayDelta(dx)));
+      const press = pressRef.current;
+      if (!press || modeRef.current !== 'move') return;
+      const row = rowUnder(press.x + dx, press.y + dy);
+      onHoverRow(row && row !== task.id ? row : null);
+    },
     onEnd: (final, dragged) => {
       const released = releasedStart(final.dx, dragged);
       const releasedDuration = previewRef.current?.duration ?? task.duration_days;
+      const press = pressRef.current;
+      pressRef.current = null;
       previewRef.current = null;
       setPreview(null);
-      setDrop(false);
+      onHoverRow(null);
       if (!dragged) return;
       if (modeRef.current === 'resize') {
         onResize(releasedDuration);
+        return;
+      }
+      const row = press ? rowUnder(press.x + final.dx, press.y + final.dy) : null;
+      if (row && row !== task.id) {
+        // Cross-row gesture: the carried task starts where the target row starts.
+        onPlaceOnRow(task.id, row);
         return;
       }
       onPlace(released);
@@ -566,25 +591,8 @@ function TimelineBar({
     <div
       ref={trackRef}
       className={styles.trackSurface}
-      data-drop={drop ? 'true' : undefined}
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('text/plain')) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'link';
-        setDrop(true);
-      }}
-      onDragLeave={() => setDrop(false)}
-      onDrop={(event) => {
-        event.preventDefault();
-        setDrop(false);
-        const carrier = event.dataTransfer.getData('text/plain');
-        if (carrier && carrier !== task.id) {
-          // Row-to-row drag: dropping onto this bar starts the carried task on
-          // the same day, re-linking it to this row's predecessor chain.
-          onPlaceLink(carrier);
-          return;
-        }        if (/^-?\d+$/.test(carrier)) onPlace(Math.max(0, Number(carrier)));
-      }}
+      data-row-task={task.id}
+      data-drop={dropTarget ? 'true' : undefined}
     >
       <div
         role="button"
@@ -595,16 +603,7 @@ function TimelineBar({
         data-selected={selected ? 'true' : 'false'}
         data-disabled={disabled ? 'true' : undefined}
         data-editing={changed ? 'true' : undefined}
-        data-carrying={dragging ? 'true' : undefined}
         data-pinned={pinned ? 'true' : undefined}
-        draggable={!disabled}
-        onDragStart={(event) => {
-          // Native drag carries the task id; dropping it on another row means
-          // "put it right after that task". A plain click never triggers it.
-          event.dataTransfer.effectAllowed = 'link';
-          event.dataTransfer.setData('text/plain', task.id);
-          onDragStart();
-        }}
         style={{ left: `${left}%`, width: `${width}%` }}
         title={
           conflicts.length > 0
@@ -688,6 +687,9 @@ function Graph({
   onLinkPanel,
   disabled,
 }: Omit<Props, 'mode' | 'deadlineForm'>) {
+  const { ref: canvasRef, isFullscreen, toggle: toggleFullscreen } = useFullscreen<HTMLElement>();
+  /** Live node offset while dragging so edges stay attached to the card. */
+  const [dragPreview, setDragPreview] = useState<{ taskId: string; dx: number; dy: number } | null>(null);
   const layout = useMemo(() => {
     const tasks = assessment.scheduled;
     const ids = new Set(tasks.map((task) => task.id));
@@ -717,11 +719,7 @@ function Graph({
       columns.set(level, [...(columns.get(level) ?? []), task]);
     }
     const positions = new Map<string, { x: number; y: number }>();
-    let maxRows = 0;
-    let maxLevel = 0;
     for (const [level, column] of columns) {
-      maxLevel = Math.max(maxLevel, level);
-      maxRows = Math.max(maxRows, column.length);
       column.forEach((task, index) => {
         // A position the user dragged wins over the automatic layout.
         positions.set(
@@ -733,56 +731,65 @@ function Graph({
       });
     }
 
+    // Size the graph to the placed cards, not to the automatic grid: a task
+    // dragged past the last column must not push its arrowhead outside the
+    // SVG, which is what made the arrow appear to disappear.
+    const placements = [...positions.values()];
     return {
       tasks,
       edges,
       positions,
-        width: Math.max(320, 16 + maxLevel * 198 + 176),
-        height: Math.max(180, 18 + maxRows * 62),
+      width: Math.max(320, ...placements.map((position) => position.x + 180)),
+      height: Math.max(180, ...placements.map((position) => position.y + 64)),
     };
   }, [assessment]);
 
   return (
-    <section className={styles.canvas} aria-label="Граф зависимостей">
+    <section ref={canvasRef} className={styles.canvas} aria-label="Граф зависимостей" popover="auto">
       <header className={styles.canvasHeader}>
-        <div>
+        <div className={styles.canvasTitle}>
           <span className={styles.eyebrow}>Project Planner</span>
           <h2>{plan.title}</h2>
         </div>
         <div className={styles.graphActions}>
-          <p className={styles.graphHint}>
-            Перетащите задачу · нажмите связь, чтобы изменить её
-          </p>
-          <button
-            type="button"
-            className={styles.graphAction}
-            onClick={() => onFocusForm?.('add')}
-            title="Добавить задачу (откроется форма)"
-            disabled={disabled}
-          >
-            + Задача
-          </button>
-          <button
-            type="button"
-            className={styles.graphAction}
-            onClick={() => onLinkPanel?.('add', null)}
-            title="Связать две задачи"
-            disabled={disabled || plan.tasks.length < 2}
-          >
-            + Связь
-          </button>
-          {plan.dependencies.length > 0 && (
+          {/* The actions live here in every layout: the graph has no second
+              toolbar, and fullscreen hides the app row above it. */}
+          <div className={styles.graphQuickActions}>
             <button
               type="button"
               className={styles.graphAction}
-              onClick={() => onLinkPanel?.('remove', linkPanel?.focusedLinkId ?? null)}
-              title="Удалить зависимость"
-              disabled={disabled}
+              onClick={() => onFocusForm?.('add')}
+              title="Добавить задачу (откроется форма)"
+              disabled={disabled || !onFocusForm}
             >
-              − Связь
+              + Задача
             </button>
-          )}
+            <button
+              type="button"
+              className={styles.graphAction}
+              onClick={() => onLinkPanel?.('add', null)}
+              title="Связать две задачи"
+              disabled={disabled || !onLinkPanel || plan.tasks.length < 2}
+            >
+              + Связь
+            </button>
+            {plan.dependencies.length > 0 && (
+              <button
+                type="button"
+                className={styles.graphAction}
+                onClick={() => onLinkPanel?.('remove', linkPanel?.focusedLinkId ?? null)}
+                title="Удалить зависимость"
+                disabled={disabled || !onLinkPanel}
+              >
+                − Связь
+              </button>
+            )}
+          </div>
+          <CanvasFullscreenButton active={isFullscreen} onToggle={() => void toggleFullscreen()} />
         </div>
+        <p className={styles.graphHint}>
+          Двойной клик по задаче — изменить · нажмите связь, чтобы изменить её
+        </p>
       </header>
 
       {linkPanel && (
@@ -811,9 +818,13 @@ function Graph({
               </marker>
             </defs>
             {layout.edges.map((edge) => {
-              const from = layout.positions.get(edge.from_task_id);
-              const to = layout.positions.get(edge.to_task_id);
-              if (!from || !to) return null;
+              const rawFrom = layout.positions.get(edge.from_task_id);
+              const rawTo = layout.positions.get(edge.to_task_id);
+              if (!rawFrom || !rawTo) return null;
+              const fromShift = dragPreview?.taskId === edge.from_task_id ? dragPreview : null;
+              const toShift = dragPreview?.taskId === edge.to_task_id ? dragPreview : null;
+              const from = { x: rawFrom.x + (fromShift?.dx ?? 0), y: rawFrom.y + (fromShift?.dy ?? 0) };
+              const to = { x: rawTo.x + (toShift?.dx ?? 0), y: rawTo.y + (toShift?.dy ?? 0) };
               const x1 = from.x + 164;
               const y1 = from.y + 22;
               const x2 = to.x - 4;
@@ -858,12 +869,19 @@ function Graph({
                 onSelect={onSelectTask}
                 onOpen={onOpenTask}
                 onMove={(x, y) => onEditTask?.(task.id, { x, y })}
+                onPreview={(delta) => setDragPreview(
+                  delta ? { taskId: task.id, dx: delta.x, dy: delta.y } : null,
+                )}
               />
             );
           })}
 
           {layout.tasks.length === 0 && (
-            <p className={styles.empty}>По выбранному фильтру задач нет.</p>
+            <p className={styles.empty}>
+              {plan.tasks.length === 0
+                ? 'План пуст — добавьте первую задачу.'
+                : 'По выбранному фильтру задач нет.'}
+            </p>
           )}
         </div>
       </div>
@@ -894,6 +912,7 @@ function GraphNode({
   onSelect,
   onOpen,
   onMove,
+  onPreview,
 }: {
   task: ScheduledTask;
   position: { x: number; y: number };
@@ -902,6 +921,8 @@ function GraphNode({
   onSelect: (taskId: string) => void;
   onOpen?: (taskId: string) => void;
   onMove: (x: number, y: number) => void;
+  /** Reports the live drag offset so the graph can move its edges with the node. */
+  onPreview?: (delta: { x: number; y: number } | null) => void;
 }) {
   const [delta, setDelta] = useState<{ x: number; y: number } | null>(null);
   const nodeRef = useRef<HTMLButtonElement>(null);
@@ -910,12 +931,17 @@ function GraphNode({
     onStart: () => {
       zoomRef.current = canvasScaleOf(nodeRef.current);
       setDelta({ x: 0, y: 0 });
+      onPreview?.({ x: 0, y: 0 });
     },
-    onMove: ({ dx, dy }) =>
-      setDelta({ x: dx / zoomRef.current, y: dy / zoomRef.current }),
+    onMove: ({ dx, dy }) => {
+      const next = { x: dx / zoomRef.current, y: dy / zoomRef.current };
+      setDelta(next);
+      onPreview?.(next);
+    },
     onEnd: (final, dragged) => {
       const zoom = zoomRef.current || 1;
       setDelta(null);
+      onPreview?.(null);
       if (!dragged) return;
       onMove(
         Math.max(0, Math.round((position.x + final.dx / zoom) / GRAPH_X_SNAP) * GRAPH_X_SNAP),

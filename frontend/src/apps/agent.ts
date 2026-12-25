@@ -85,6 +85,37 @@ export function isApiStatus(error: unknown, status: number): boolean {
   return error instanceof ApiError && error.status === status;
 }
 
+/** A one-line name for an operation returned by the agent. */
+export function operationName(operation: unknown): string {
+  if (operation && typeof operation === 'object' && 'action' in operation) {
+    const action = (operation as { action?: unknown }).action;
+    if (typeof action === 'string') return ACTION_LABELS[action] ?? action;
+  }
+  return 'операция';
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  add_task: 'добавлена задача',
+  update_task: 'обновлена задача',
+  delete_task: 'удалена задача',
+  add_dependency: 'добавлена связь',
+  remove_dependency: 'удалена связь',
+  set_deadline: 'изменён дедлайн',
+  bulk_shift_durations: 'массовый сдвиг',
+  add_claim: 'добавлено утверждение',
+  add_source: 'добавлен источник',
+  add_evidence: 'добавлено доказательство',
+  add_link: 'добавлена связь',
+  set_resolution: 'решено противоречие',
+  delete_claim: 'удалено утверждение',
+  bulk_delete_links: 'удалены связи',
+  set_filter: 'добавлен фильтр',
+  set_group_by: 'изменена группировка',
+  set_what_if: 'изменён What-If',
+  reset_configuration: 'сброшена конфигурация',
+  export: 'экспорт',
+};
+
 /** Apps whose ops are accepted by the cooperation endpoint. */
 export const COLLABORATION_APPS: readonly AppId[] = [
   'project-planner',

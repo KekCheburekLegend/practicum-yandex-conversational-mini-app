@@ -4,6 +4,46 @@
   color: var(--text, #e6e8ea);
   font-family: var(--font, 'Inter', system-ui, sans-serif);
 }
+/* The section is a popover only for the expanded view; reset the UA popover
+   box so the inline canvas keeps its normal flow when closed. */
+.canvas[popover]:not(:popover-open) {
+  display: grid;
+  position: static;
+  inset: auto;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+.canvas:popover-open {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: hidden;
+  border: 0;
+  background: var(--bg, #0b0c0d);
+  inset: 0;
+}
+.canvas:popover-open::backdrop { background: rgba(0, 0, 0, .45); }
+.canvas:popover-open .canvasHeader,
+.canvas:popover-open .timelineFooter,
+.canvas:popover-open .inlinePanel { flex-shrink: 0; }
+.canvas:popover-open .graphViewport {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
 
 .canvasHeader {
   display: flex;
@@ -75,12 +115,13 @@
 .headerTools { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
 .headerActions { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .headerAction {
-  padding: 2px 7px;
+  padding: 3px 8px;
   color: var(--muted, #8b9298);
   background: color-mix(in srgb, var(--surface, #121414) 55%, transparent);
   border: 1px solid var(--border, #24282a);
   border-radius: 4px;
-  font-size: 9px;
+  font-size: 10px;
+  line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -136,7 +177,9 @@
   place-items: center;
   width: 16px;
   height: 15px;
-  padding: 0;
+  /* The shell's global button padding is more specific than this class and
+     pushed the ‹/› glyph out of the 16px box. */
+  padding: 0 !important;
   color: var(--muted, #8b9298);
   background: transparent;
   border: 0;
@@ -510,7 +553,10 @@
 }
 .resizeHandle:hover { background: color-mix(in srgb, var(--accent, #5e6ad2) 45%, transparent); }
 
-/* Drop target while a bar is dragged from another row. */
+/* Drop target while a bar is dragged over another row. */
+.trackSurface[data-drop='true'] {
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 10%, transparent);
+}
 .trackSurface[data-drop='true']::before {
   content: '';
   position: absolute;
@@ -531,19 +577,34 @@
 
 /* Graph ------------------------------------------------------------------ */
 
-.graphHint { margin: 0; color: var(--faint, #5d646a); font-size: 9.5px; }
-.graphActions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.canvasTitle { display: grid; gap: 1px; min-width: 0; }
+/* Own line under the title so the action buttons never wrap into an empty
+   half-row on narrow screens. */
+.graphHint { flex: 1 0 100%; margin: 3px 0 0; color: var(--faint, #5d646a); font-size: 9.5px; }
+.graphActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-left: auto;
+}
+/* Add/link actions are the only editing entry point in graph mode, so they
+   stay visible in both the inline canvas and fullscreen. */
+.graphQuickActions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .graphAction {
-  padding: 2px 8px;
+  padding: 3px 9px;
   color: var(--muted, #8b9298);
   background: color-mix(in srgb, var(--surface, #121414) 55%, transparent);
   border: 1px solid var(--border, #24282a);
   border-radius: 4px;
-  font-size: 9.5px;
+  font-size: 10px;
+  line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
 }
-.graphAction:hover { color: var(--text, #e6e8ea); border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, transparent); }
+.graphAction:hover:not(:disabled) { color: var(--text, #e6e8ea); border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, transparent); }
+.graphAction:disabled { opacity: .4; cursor: default; }
 
 .graphViewport {
   overflow: auto;

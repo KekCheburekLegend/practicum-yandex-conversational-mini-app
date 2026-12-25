@@ -119,32 +119,3 @@
 }
 .toolButton:disabled { opacity: .45; cursor: default; }
 .savedHint { color: var(--faint, #5d646a); font-size: 9px; }
-
-.formsPanel {
-  padding: 7px 9px;
-  background: color-mix(in srgb, var(--surface, #121414) 45%, transparent);
-  border: 1px solid var(--border, #24282a);
-  border-radius: 5px;
-}
-.formsPanelBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 5px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border, #24282a);
-  color: var(--muted, #8b9298);
-  font-size: 9.5px;
-  font-weight: 600;
-}
-.formsPanelBar button {
-  padding: 1px 7px;
-  color: var(--faint, #5d646a);
-  background: transparent;
-  border: 1px solid var(--border, #24282a);
-  border-radius: 3px;
-  font-size: 9px;
-  cursor: pointer;
-}
-.formsPanelBar button:hover { color: var(--text, #e6e8ea); }

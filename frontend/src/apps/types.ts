@@ -141,8 +141,17 @@ export interface MiniAppDefinition {
   name: string;
   description: string;
   launchEndpoint: string;
+  /** Labels of the two canvas views the project header switches between. */
+  views: { primary: string; alternate: string };
+  /** Stable tab order; lower values come first. */
+  order: number;
+  /** Optional first-run card shown in an empty conversation. */
+  quickStart?: { title: string; prompt: string; blurb: string };
   component: MiniAppComponent;
 }
+
+/** Declarative part of an app: everything except its (lazy) React surface. */
+export type MiniAppConfig = Omit<MiniAppDefinition, 'component'>;
 
 export function describeError(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Не удалось выполнить запрос';

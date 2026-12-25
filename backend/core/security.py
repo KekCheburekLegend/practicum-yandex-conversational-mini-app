@@ -7,12 +7,12 @@ from typing import Annotated
 from uuid import UUID
 
 import jwt
-from fastapi import Cookie, Depends, HTTPException, Response, status
+from fastapi import Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.database import get_db
+from core.database import AsyncSessionLocal
 from models.tables import Conversation, User
 
 JWT_SECRET = os.getenv("JWT_SECRET", "change-me-in-production-super-secret-key")
@@ -23,6 +23,20 @@ COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"  # true д
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def forward_auth_headers(request: Request) -> dict[str, str]:
+    """Пробрасывает авторизацию во внутренний ASGI-вызов.
+
+    Пользователь может прийти как с Bearer-токеном, так и с HttpOnly cookie,
+    поэтому недостаточно копировать только ``authorization``.
+    """
+
+    headers: dict[str, str] = {}
+    for name in ("authorization", "cookie"):
+        if value := request.headers.get(name):
+            headers[name] = value
+    return headers
 
 
 def hash_password(password: str) -> str:
@@ -86,9 +100,14 @@ def decode_access_token(token: str) -> dict:
 async def get_current_user(
     cookie_token: str | None = Cookie(default=None, alias=COOKIE_NAME),
     bearer_creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Извлекает пользователя из HttpOnly cookie (или из Bearer-заголовка для Swagger/тестов)."""
+    """Извлекает пользователя из HttpOnly cookie (или из Bearer-заголовка для Swagger/тестов).
+
+    Сессия БД здесь короткая и закрывается до вызова обработчика: иначе
+    соединение остаётся в транзакции на всё время запроса, а долгий вызов ИИ
+    или загрузка файла провоцируют ``idle_in_transaction_session_timeout`` и
+    500 при закрытии сессии.
+    """
     raw_token = cookie_token or (bearer_creds.credentials if bearer_creds else None)
     if not raw_token:
         raise HTTPException(
@@ -101,8 +120,9 @@ async def get_current_user(
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Некорректный токен")
 
-    res = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
-    user = res.scalar_one_or_none()
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
+        user = res.scalar_one_or_none()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

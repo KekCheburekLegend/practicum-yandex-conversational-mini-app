@@ -1,4 +1,5 @@
 import os
+import logging
 
 from core import config
 from collections.abc import AsyncGenerator
@@ -6,6 +7,9 @@ from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.ext.asyncio import (
     AsyncEngine, AsyncSession,
     create_async_engine, async_sessionmaker)
+
+
+logger = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -60,21 +64,55 @@ HeavySessionLocal = async_sessionmaker(
 )
 
 
+async def _safe_rollback(session: AsyncSession) -> None:
+    """Roll back without masking the handler error.
+
+    A long external call (ИИ-провайдер, выгрузка файла) can outlive
+    ``idle_in_transaction_session_timeout``, and Postgres closes the connection
+    while the request still holds it.  The rollback then raises
+    ``InterfaceError``, which used to replace the real ``HTTPException`` and
+    turn a clean 502/504 into a 500 with a huge traceback.
+    """
+
+    try:
+        await session.rollback()
+    except Exception:
+        logger.warning(
+            "Не удалось откатить сессию БД; соединение будет отброшено",
+            exc_info=True,
+        )
+        try:
+            session.invalidate()
+        except Exception:
+            logger.debug("Не удалось инвалидировать сессию БД", exc_info=True)
+
+
+async def _safe_close(session: AsyncSession) -> None:
+    try:
+        await session.close()
+    except Exception:
+        logger.warning("Не удалось закрыть сессию БД", exc_info=True)
+
+
 # использовать для легковесных ручек
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    async with AsyncSessionLocal() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+    session = AsyncSessionLocal()
+    try:
+        yield session
+    except Exception:
+        await _safe_rollback(session)
+        raise
+    finally:
+        await _safe_close(session)
 
 
 # для тяжелых ручек
 async def get_heavy_db() -> AsyncGenerator[AsyncSession, None]:
-    async with HeavySessionLocal() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+    session = HeavySessionLocal()
+    try:
+        yield session
+    except Exception:
+        await _safe_rollback(session)
+        raise
+    finally:
+        await _safe_close(session)

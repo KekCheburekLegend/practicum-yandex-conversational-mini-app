@@ -1,10 +1,15 @@
+import { miniAppsById } from '../apps/catalog';
 import type {
   AppId,
   AppInfo,
   AppListResponse,
+  AssistantInput,
+  AssistantResponse,
   AuditResponse,
   AuthResponse,
   ChatMessage,
+  CollaborateRequest,
+  CollaborateResponse,
   ConfirmationDecision,
   ConversationHistory,
   ConversationListResponse,
@@ -175,6 +180,17 @@ export async function register(username: string, display_name: string, password:
 
 export function routeMessage(input: RouteMessageInput): Promise<RouteResponse> {
   return request<RouteResponse>('/api/v1/chat/route', {
+    method: 'POST',
+    body: { ...input },
+  });
+}
+
+/**
+ * One assistant turn: the backend routes first, then answers or hands the turn
+ * to the agent of the routed app/session. The shell never picks the app itself.
+ */
+export function sendAssistant(input: AssistantInput): Promise<AssistantResponse> {
+  return request<AssistantResponse>('/api/v1/assistant', {
     method: 'POST',
     body: { ...input },
   });
@@ -505,14 +521,12 @@ export async function deleteConversation(id: string): Promise<void> {
 /* Session history (audit + rollback)                                        */
 /* -------------------------------------------------------------------------- */
 
-const SESSION_PATHS: Record<AppId, string> = {
-  'data-explorer': '/api/data-explorer/sessions',
-  'project-planner': '/api/project-planner/sessions',
-  'research-board': '/api/research-board/sessions',
-};
+const SESSION_PATHS = miniAppsById;
 
-function sessionPath(appId: AppId, sessionId: string): string {
-  return `${SESSION_PATHS[appId]}/${encodeURIComponent(sessionId)}`;
+function sessionPath(appId: AppId, sessionId: string) {
+  const config = SESSION_PATHS[appId];
+  if (!config) throw new Error(`Unknown mini-app: ${appId}`);
+  return `${config.launchEndpoint}/${encodeURIComponent(sessionId)}`;
 }
 
 /**
@@ -553,42 +567,6 @@ export interface AgentsStatus {
 /** Reports whether AI collaboration is enabled and which agents registered. */
 export function getAgentsStatus(appId?: AppId): Promise<AgentsStatus> {
   return request<AgentsStatus>(`/api/v1/agents/status${appId ? `?app_id=${encodeURIComponent(appId)}` : ''}`);
-}
-
-export interface CollaborateRequest {
-  app_id: AppId;
-  session_id: string;
-  expected_version: number;
-  user_instruction: string;
-  agent_id?: string | null;
-  /**
-   * `false` only proposes operations. The UI sends `true`, because the backend
-   * already routes critical operations through its confirmation gate instead
-   * of applying them directly.
-   */
-  auto_apply_safe?: boolean;
-}
-
-export interface CollaborateOperation {
-  operation: unknown;
-  rationale?: string;
-}
-
-export interface CollaborateResponse {
-  status: string;
-  agent_id: string;
-  reply_text: string;
-  state_version: number;
-  applied_operations: CollaborateOperation[];
-  pending_confirmations: Array<{
-    confirmation_id?: string | null;
-    operation: unknown;
-    rationale?: string;
-  }>;
-  rejected_operations: Array<{ operation: unknown; error?: string }>;
-  proposed_operations: CollaborateOperation[];
-  warnings: string[];
-  handoff_to_app: string | null;
 }
 
 /**

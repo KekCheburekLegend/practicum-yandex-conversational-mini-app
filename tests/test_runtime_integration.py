@@ -2,13 +2,16 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import asyncpg
 import pytest
 from fastapi.testclient import TestClient
 
 from backend import main
+from core.rate_limit import ai_limiter
 from router.neural import RouteOutcome
+from services.ai_client import AIConfig, AIService, get_ai_service
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPLORER = "/api/data-explorer/sessions"
@@ -221,3 +224,86 @@ def test_delete_conversation_removes_it(api):
     assert conversation_id not in remaining
 
     assert api.delete(f"/api/v1/conversations/{conversation_id}").status_code == 404
+
+
+def test_chat_turn_resolves_open_session_and_attachments_on_a_slow_provider(api):
+    """Automated acceptance E2E for the chat -> app context turn.
+
+    The browser only sends ids; the backend must load the canonical state,
+    wrap it plus the attachment as untrusted data, survive a slow provider and
+    persist the answer so the next history request sees it.
+    """
+
+    routed = api.post("/api/v1/chat/route", json={"query": "Посчитать продажи"})
+    assert routed.status_code == 200, routed.text
+    conversation_id = routed.json()["conversation_id"]
+
+    created = api.post(
+        EXPLORER,
+        params={"fixture": "sales.csv", "conversation_id": conversation_id},
+    )
+    assert created.status_code == 201, created.text
+    session_id = created.json()["state"]["session_id"]
+
+    class SlowCompletions:
+        def __init__(self) -> None:
+            self.payload = None
+
+        async def create(self, **payload):
+            self.payload = payload
+            await asyncio.sleep(0.05)
+            message = SimpleNamespace(content="Готово: данные и вложение учтены.", tool_calls=[])
+            choice = SimpleNamespace(message=message, finish_reason="stop")
+            return SimpleNamespace(choices=[choice], model="fake-model", usage=None)
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SlowCompletions()),
+        closed=False,
+        close=lambda: None,
+    )
+
+    async def close() -> None:
+        client.closed = True
+
+    client.close = close
+    service = AIService(AIConfig(enabled=True, api_key="sk-test"), client=client)
+    main.app.dependency_overrides[get_ai_service] = lambda: service
+    ai_limiter.reset()
+    try:
+        answer = api.post(
+            "/api/v1/chat/route",
+            json={
+                "query": "Сравни с тем, что открыто",
+                "conversation_id": conversation_id,
+                "context": {
+                    "app_id": "data-explorer",
+                    "session_id": session_id,
+                    "state_version": 1,
+                },
+                "attachments": [{"name": "notes.txt", "text": "строка про книги"}],
+            },
+        )
+        assert answer.status_code == 200, answer.text
+        body = answer.json()
+        assert body["answer"] == "Готово: данные и вложение учтены."
+        assert body["session_id"] == session_id
+        assert body["state_version"] >= 1
+
+        payload = client.chat.completions.payload
+        system_text = "\n".join(
+            str(item["content"]) for item in payload["messages"] if item["role"] == "system"
+        )
+        assert "«Data Explorer»" in system_text
+        assert f"session_id={session_id}" in system_text
+        user_text = payload["messages"][-1]["content"]
+        assert "--- notes.txt ---" in user_text
+        assert "строка про книги" in user_text
+
+        history = api.get(f"/api/v1/conversations/{conversation_id}/history")
+        assert history.status_code == 200, history.text
+        studio = [item for item in history.json()["messages"] if item["role"] == "studio"]
+        assert studio[-1]["content"] == "Готово: данные и вложение учтены."
+        assert studio[-1]["inspect"]["status"] == "matched"
+    finally:
+        main.app.dependency_overrides.pop(get_ai_service, None)
+        ai_limiter.reset()

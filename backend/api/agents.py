@@ -6,10 +6,11 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.database import get_db
-from core.security import CurrentUserDep
+from core.database import AsyncSessionLocal
+from core.intent import new_session_answer, requests_new_session
+from core.rate_limit import enforce_ai_rate_limit
+from core.security import CurrentUserDep, forward_auth_headers
 from models.tables import AppSession
 from registry.actions import build_agent_manifest
 from registry.app import RegistryDep
@@ -20,7 +21,7 @@ from services.agent_hub import (
     OptionalAgentHub,
     WebhookAgent,
 )
-from services.ai_client import AIError
+from services.ai_client import AIError, AITimeoutError
 
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
 
@@ -43,7 +44,14 @@ class RegisterWebhookAgentRequest(BaseModel):
 class CollaborateRequest(BaseModel):
     app_id: str = Field(examples=["research-board"])
     session_id: str
-    expected_version: int = Field(ge=1)
+    expected_version: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Версия, которую видел клиент. `None` — сервер берёт текущую: "
+            "оптимистичная блокировка всё равно проверяется при применении."
+        ),
+    )
     user_instruction: str = Field(min_length=1, max_length=4000)
     agent_id: str | None = Field(default=None)
     auto_apply_safe: bool = Field(
@@ -70,19 +78,6 @@ def get_agent_hub(request: Request) -> OptionalAgentHub:
     if hub is None:
         raise HTTPException(status_code=503, detail="OptionalAgentHub не инициализирован")
     return hub
-
-
-def _forward_auth_headers(request: Request) -> dict[str, str]:
-    """Пробрасывает авторизацию во внутренний ASGI-вызов.
-
-    Пользователь может прийти как с Bearer-токеном, так и с HttpOnly cookie,
-    поэтому недостаточно копировать только `authorization`.
-    """
-    headers: dict[str, str] = {}
-    for name in ("authorization", "cookie"):
-        if value := request.headers.get(name):
-            headers[name] = value
-    return headers
 
 
 # Data Explorer применяет безопасные изменения конфигурации через PUT,
@@ -232,19 +227,32 @@ async def collaborate_with_agent(
         registry: RegistryDep,
         current_user: CurrentUserDep,
         hub: OptionalAgentHub = Depends(get_agent_hub),
-        db: AsyncSession = Depends(get_db),
 ) -> CollaborateResponse:
     if not hub.enabled:
         return CollaborateResponse(
             status="disabled",
             agent_id="none",
             reply_text="Режим ИИ-агента отключён в настройках сервера.",
-            state_version=body.expected_version,
+            state_version=body.expected_version or 0,
         )
 
     manifest_model = registry.get(body.app_id)
     if manifest_model is None:
         raise HTTPException(status_code=404, detail=f"Неизвестное приложение: '{body.app_id}'")
+
+    # «Нужна новая сессия» — команда оболочке, а не операция mini-app. Раньше
+    # такой запрос уходил агенту, и тот предлагал удалить задачи текущего
+    # плана. Отвечаем сразу, без провайдера и без списания лимита: оболочка
+    # откроет экран запуска приложения.
+    if requests_new_session(body.user_instruction):
+        return CollaborateResponse(
+            status="new_session",
+            agent_id="studio",
+            reply_text=new_session_answer(body.app_id, manifest_model.title),
+            state_version=body.expected_version or 0,
+        )
+
+    enforce_ai_rate_limit(current_user)
 
     agent = hub.resolve(body.agent_id)
     if agent.agent_id == "none":
@@ -252,7 +260,7 @@ async def collaborate_with_agent(
             status="no_agent",
             agent_id="none",
             reply_text="Ни один ИИ-агент не подключён. Зарегистрируйте агента или работайте вручную.",
-            state_version=body.expected_version,
+            state_version=body.expected_version or 0,
         )
 
     if "*" not in agent.supported_apps and body.app_id not in agent.supported_apps:
@@ -264,7 +272,7 @@ async def collaborate_with_agent(
     manifest = build_agent_manifest(manifest_model)
     base_api_path = manifest["endpoints"]["base_path"] or f"/api/{body.app_id}/sessions"
 
-    auth_headers = _forward_auth_headers(request)
+    auth_headers = forward_auth_headers(request)
 
     transport = httpx.ASGITransport(app=request.app)
     async with httpx.AsyncClient(
@@ -285,7 +293,7 @@ async def collaborate_with_agent(
         state_view = state_resp.json()
         envelope = state_view.get("state", state_view)
         current_version = envelope["state_version"]
-        if current_version != body.expected_version:
+        if body.expected_version is not None and current_version != body.expected_version:
             raise HTTPException(
                 status_code=409,
                 detail=f"Конфликт версий: ожидалась {body.expected_version}, актуальная {current_version}",
@@ -293,10 +301,16 @@ async def collaborate_with_agent(
 
         conversation_id = envelope.get("conversation_id")
         if not conversation_id:
-            conv_res = await db.execute(
-                select(AppSession.conversation_id).where(AppSession.id == body.session_id)
-            )
-            conversation_id = conv_res.scalar_one_or_none()
+            # A short session on purpose: this request must not keep a
+            # transaction open while the external model is thinking.  Postgres
+            # closes idle-in-transaction connections after
+            # ``idle_in_transaction_session_timeout``, and the teardown would
+            # then fail with InterfaceError instead of the real AI error.
+            async with AsyncSessionLocal() as lookup_db:
+                conv_res = await lookup_db.execute(
+                    select(AppSession.conversation_id).where(AppSession.id == body.session_id)
+                )
+                conversation_id = conv_res.scalar_one_or_none()
 
         ctx = AgentSessionContext(
             session_id=body.session_id,
@@ -310,6 +324,11 @@ async def collaborate_with_agent(
 
         try:
             agent_result = await agent.collaborate(ctx)
+        except AITimeoutError as exc:
+            raise HTTPException(
+                status_code=504,
+                detail=f"ИИ-провайдер не ответил вовремя: {exc}",
+            ) from exc
         except (AIError, AgentResponseError, httpx.HTTPError) as exc:
             raise HTTPException(status_code=502, detail=f"Ошибка внешнего ИИ-агента: {exc}") from exc
 

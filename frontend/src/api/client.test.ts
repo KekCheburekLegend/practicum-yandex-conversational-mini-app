@@ -25,6 +25,7 @@ import {
   routeMessage,
   runtimeHandoff,
   saveDataExplorerConfig,
+  sendAssistant,
 } from './client';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -117,6 +118,49 @@ describe('auth and chat', () => {
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('include');
     expect(headersOf(init).get('content-type')).toBe('application/json');
+    expect(JSON.parse(String(init.body))).toEqual(input);
+  });
+
+  it('posts sendAssistant as JSON and parses the unified response', async () => {
+    const response = {
+      conversation_id: 'conv-1',
+      message_id: 7,
+      route_trace_id: 11,
+      status: 'matched',
+      app_id: 'project-planner',
+      candidates: ['project-planner'],
+      launch_endpoint: '/api/project-planner/sessions',
+      session_id: 'session-1',
+      state_version: 12,
+      kind: 'action',
+      reply_text: 'Добавил задачу.',
+      agent: {
+        status: 'completed',
+        agent_id: 'studio',
+        reply_text: 'Добавил задачу.',
+        state_version: 12,
+        applied_operations: [],
+        pending_confirmations: [],
+        rejected_operations: [],
+        proposed_operations: [],
+        warnings: [],
+        handoff_to_app: null,
+      },
+      inspect: { model: 'e5', confidence: 0.99 },
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(response));
+
+    const input = {
+      mode: 'act' as const,
+      query: 'добавь задачу на 5 дней',
+      conversation_id: 'conv-1',
+    };
+    await expect(sendAssistant(input)).resolves.toEqual(response);
+
+    const { url, init } = lastCall();
+    expect(url).toBe(`${API_BASE_URL}/api/v1/assistant`);
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('include');
     expect(JSON.parse(String(init.body))).toEqual(input);
   });
 

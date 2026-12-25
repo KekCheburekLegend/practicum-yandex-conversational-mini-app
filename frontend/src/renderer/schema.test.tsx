@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { inspectSchema } from './schema';
+import contract from './ui-contract.json';
+import { inspectSchema, rendererContract, rendererPrimitives } from './schema';
 import { demoSchema } from './demo';
 import { SchemaRenderer } from './SchemaRenderer';
 
@@ -8,6 +9,27 @@ const valid = demoSchema('research', 'Research Board');
 const render = (schema: unknown) => renderToStaticMarkup(<SchemaRenderer schema={schema} onAction={() => { throw new Error('Action during rendering'); }} />);
 const graphSchema = (props: Record<string, unknown>) => ({ ...valid, nodes: [{ component_type: 'graph', props }] });
 const inputSchema = (props: Record<string, unknown>) => ({ ...valid, nodes: [{ component_type: 'input', props }] });
+
+describe('UI contract', () => {
+  it('is the same machine-readable file the evaluator reads', () => {
+    expect(contract.schema_version).toBe('1.0');
+    expect(Object.keys(rendererContract).sort()).toEqual(Object.keys(rendererPrimitives).sort());
+  });
+
+  it('requires every prop the renderer declares', () => {
+    for (const [name, primitive] of Object.entries(rendererPrimitives)) {
+      const spec = rendererContract[name];
+      expect(spec, name).toBeDefined();
+      for (const required of spec.required) {
+        expect(Object.keys(primitive), `${name}.${required}`).toContain(required);
+      }
+    }
+    expect(rendererContract.graph.required).toEqual(['nodes', 'edges']);
+    expect(rendererContract.input.required).toEqual(['label', 'name', 'type']);
+    expect(rendererContract.card.container).toBe(true);
+    expect(rendererContract.form.container).toBe(true);
+  });
+});
 
 describe('Schema Renderer', () => {
   it('rejects duplicate field names through card containers with an actionable path', () => {
