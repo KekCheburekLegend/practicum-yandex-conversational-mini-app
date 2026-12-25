@@ -1,16 +1,16 @@
 /**
- * Shared helpers for "work together with AI".
+ * Общие хелперы для совместной работы с ИИ.
  *
- * The shell exposes two entering points into the same backend cooperation API
- * (`POST /api/v1/agents/collaborate`):
+ * Оболочка входит в один и тот же backend API сотрудничества
+ * (`POST /api/v1/agents/collaborate`) из двух мест:
  *
- * - the unbound chat composer, which asks the planner "what should I do?" and
- *   proposes operations for the user to apply by hand;
- * - an app-bound request from the chat drawer, which targets the session the
- *   user is currently looking at.
+ * - свободный композер чата спрашивает планировщика «что мне сделать?» и
+ *   предлагает операции, которые пользователь применит вручную;
+ * - запрос из чата, привязанный к приложению, нацелен на сессию, которую
+ *   пользователь сейчас видит.
  *
- * Both render the same report, so the formatting and the operation conversion
- * live here instead of inside three mini-apps.
+ * Оба места показывают один отчёт, поэтому форматирование и преобразование
+ * операций живут здесь, а не внутри трёх mini-app.
  */
 
 import { ApiError, collaborateWithAgent } from '../api';
@@ -18,6 +18,92 @@ import type { AppId } from '../api/types';
 
 /** Response body of `POST /api/v1/agents/collaborate`. */
 export type CollaborateResult = Awaited<ReturnType<typeof collaborateWithAgent>>;
+
+/** Как завершилось ожидающее подтверждение (или почему стало неактуальным). */
+export type ConfirmationOutcome = 'approve' | 'reject' | 'stale';
+
+export const CONFIRMATION_REJECTED_ERROR = 'Отклонено пользователем';
+export const CONFIRMATION_STALE_ERROR =
+  'Операция устарела: состояние сессии изменилось после запроса.';
+export const CONFIRMATION_ALREADY_DECIDED_ERROR =
+  'Операция уже обработана или отклонена.';
+
+/**
+ * Применяет решение к отчёту агента в памяти.
+ *
+ * Повторяет confirmation gate бэкенда: одобренная операция переходит в
+ * `applied_operations`, отклонённая — в `rejected_operations`. Если одобрение
+ * сдвинуло версию состояния, остальные ожидающие подтверждения из того же
+ * пакета остаются доступными на новой версии.
+ */
+export function settlePendingConfirmation(
+  result: CollaborateResult,
+  confirmationId: string,
+  outcome: ConfirmationOutcome,
+  stateVersion: number,
+): CollaborateResult {
+  const target = result.pending_confirmations.find(
+    (item) => item.confirmation_id === confirmationId,
+  );
+  if (!target) {
+    return { ...result, state_version: stateVersion };
+  }
+
+  const versionAdvanced = stateVersion !== result.state_version;
+  const rest = result.pending_confirmations.filter(
+    (item) => item.confirmation_id !== confirmationId,
+  );
+  const entry = (item: typeof target, error?: string) => ({
+    operation: item.operation,
+    ...(item.rationale ? { rationale: item.rationale } : {}),
+    ...(error ? { error } : {}),
+  });
+  const stale = (item: typeof target) => entry(item, CONFIRMATION_STALE_ERROR);
+
+  if (outcome === 'reject') {
+    return {
+      ...result,
+      state_version: stateVersion,
+      pending_confirmations: versionAdvanced ? [] : rest,
+      rejected_operations: [
+        ...result.rejected_operations,
+        entry(target, CONFIRMATION_REJECTED_ERROR),
+        ...(versionAdvanced ? rest.map(stale) : []),
+      ],
+    };
+  }
+
+  if (outcome === 'stale') {
+    return {
+      ...result,
+      state_version: stateVersion,
+      pending_confirmations: versionAdvanced ? [] : rest,
+      rejected_operations: [
+        ...result.rejected_operations,
+        ...(versionAdvanced ? rest.map(stale) : []),
+        entry(
+          target,
+          versionAdvanced
+            ? CONFIRMATION_STALE_ERROR
+            : CONFIRMATION_ALREADY_DECIDED_ERROR,
+        ),
+      ],
+    };
+  }
+
+  // Одобрено. Если версия сессии изменилась, бэкенд переносит остальные
+  // ожидающие подтверждения пакета на новую версию, поэтому они остаются
+  // в списке и могут быть подтверждены следующими.
+  return {
+    ...result,
+    state_version: stateVersion,
+    applied_operations: [...result.applied_operations, entry(target)],
+    pending_confirmations: versionAdvanced
+      ? rest.map((item) => ({ ...item, expected_version: stateVersion }))
+      : rest,
+    rejected_operations: result.rejected_operations,
+  };
+}
 
 export function isCollaborateResult(value: unknown): value is CollaborateResult {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -37,7 +123,7 @@ export function describeCollaboration(result: CollaborateResult): string {
   if (result.pending_confirmations.length > 0) {
     lines.push(
       `Нужно ваше подтверждение: ${result.pending_confirmations.length} ` +
-      'критических операций. Откройте их в мини-приложении и решите вручную.',
+      'критических операций. Подтвердите или отклоните их в карточке чата.',
     );
   }
   if (result.proposed_operations.length > 0) {

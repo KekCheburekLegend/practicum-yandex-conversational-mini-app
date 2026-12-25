@@ -20,6 +20,9 @@ import {
   getInspect,
   me,
   ApiError,
+  confirmDataExplorer,
+  confirmProjectPlanner,
+  confirmResearchBoard,
   deleteConversation,
   getAgentsStatus,
   getSessionAudit,
@@ -34,6 +37,7 @@ import type {
   AppId,
   AssistantResponse,
   ChatMessage,
+  ConfirmationDecision,
   ConversationHistory,
   ConversationHistoryInspect,
   ConversationSessionSummary,
@@ -46,7 +50,14 @@ import { miniAppConfigs } from './apps/catalog';
 import { fetchMiniAppSession } from './apps/sessions';
 import { AgentRunCard, type AgentRun } from './apps/AgentRunCard';
 import {
+  isCollaborateResult,
+  settlePendingConfirmation,
+  type CollaborateResult,
+  type ConfirmationOutcome,
+} from './apps/agent';
+import {
   describeError,
+  toMiniAppSession,
   type MiniAppCommand,
   type MiniAppDisplayMode,
   type MiniAppSession,
@@ -305,11 +316,39 @@ function assistantMessageView(response: AssistantResponse, query: string, id: st
   return { ...base, content, kind: response.kind };
 }
 
+/**
+ * Восстанавливает карточку агента из структурированного payload в истории.
+ * В старых payload может не быть новых массивов — нормализуем их здесь.
+ */
+function agentRunFromPayload(
+  payload: unknown,
+  instruction: string | undefined,
+): AgentRun | undefined {
+  if (!isCollaborateResult(payload)) return undefined;
+  const stored = payload as CollaborateResult;
+  const result: CollaborateResult = {
+    ...stored,
+    state_version: typeof stored.state_version === 'number' ? stored.state_version : 1,
+    applied_operations: Array.isArray(stored.applied_operations) ? stored.applied_operations : [],
+    pending_confirmations: Array.isArray(stored.pending_confirmations)
+      ? stored.pending_confirmations
+      : [],
+    rejected_operations: Array.isArray(stored.rejected_operations) ? stored.rejected_operations : [],
+    proposed_operations: Array.isArray(stored.proposed_operations)
+      ? stored.proposed_operations
+      : [],
+    warnings: Array.isArray(stored.warnings) ? stored.warnings : [],
+    handoff_to_app: stored.handoff_to_app ?? null,
+  };
+  return { state: 'done', instruction: instruction ?? '', result };
+}
+
 function historyMessageToView(message: ChatMessage, index: number): ChatMessageView {
   const role: ChatRole = message.role === 'user' ? 'user' : 'studio';
   const route = message.inspect ? routeFromHistory(message.inspect) : undefined;
   const handoffApp = appIdFromValue(message.handoff_payload);
-  const appId = handoffApp ?? route?.appId ?? undefined;
+  const agentApp = appIdFromValue(message.agent_payload);
+  const appId = handoffApp ?? agentApp ?? route?.appId ?? undefined;
   return {
     id: `history-${String(message.id ?? index)}`,
     role,
@@ -320,6 +359,7 @@ function historyMessageToView(message: ChatMessage, index: number): ChatMessageV
     query: message.source_query ?? undefined,
     route,
     handoff: message.handoff_payload ?? undefined,
+    agent: agentRunFromPayload(message.agent_payload, message.source_query ?? undefined),
   };
 }
 
@@ -797,6 +837,7 @@ export function App() {
   const [inspectByApp, setInspectByApp] = useState<Partial<Record<AppId, AppInspectState>>>({});  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [historyActionError, setHistoryActionError] = useState<string | null>(null);
+  const [confirmationError, setConfirmationError] = useState<string | null>(null);
   const [agentsStatus, setAgentsStatus] = useState<AgentsStatus | null>(null);
   const endOfMessages = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -1039,7 +1080,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [settingsOpen, inspectorOpen, chatOpen, moreOpen]);
 
-  async function loadHistory(target: ConversationView) {
+  async function loadHistory(target: Pick<ConversationView, 'id' | 'remoteId'>) {
     if (!target.remoteId || historyLoading.current.has(target.id)) return;
     const remoteId = target.remoteId;
     historyLoading.current.add(target.id);
@@ -1068,6 +1109,7 @@ export function App() {
 
   function createConversation() {
     setSettingsOpen(false);
+    setConfirmationError(null);
     const next = newConversation();
     setConversations((items) => [next, ...items]);
     setActiveId(next.id);
@@ -1076,6 +1118,7 @@ export function App() {
   }
 
   function selectConversation(id: string) {
+    setConfirmationError(null);
     // Restore the app of the conversation's last session. Without this the
     // canvas kept showing whichever app was open before, which looked like the
     // selected conversation failed to open its session.
@@ -1403,6 +1446,147 @@ export function App() {
         : item,
     ));
   }, []);
+
+  /**
+   * Подтверждает или отклоняет критическую операцию прямо из карточки агента.
+   * Само решение выполняет `handleAgentConfirmations`, чтобы одиночное и
+   * массовое подтверждение шли одним путём.
+   */
+  async function handleAgentConfirmation(
+    message: ChatMessageView,
+    confirmationId: string,
+    decision: ConfirmationDecision,
+  ): Promise<void> {
+    await handleAgentConfirmations(message, [confirmationId], decision);
+  }
+
+  /**
+   * Проводит одно или несколько решений через confirmation-эндпоинты mini-app.
+   *
+   * Операции из одного хода агента подтверждаются последовательно: каждая
+   * следующая использует версию состояния, которую вернула предыдущая. При
+   * конфликте версий сессия перезагружается, а оставшиеся пункты карточки
+   * помечаются устаревшими.
+   */
+  async function handleAgentConfirmations(
+    message: ChatMessageView,
+    confirmationIds: string[],
+    decision: ConfirmationDecision,
+  ): Promise<void> {
+    if (confirmationIds.length === 0) return;
+    const appId = message.appId;
+    const sessionId = message.sessionId;
+    const pending = message.agent?.result?.pending_confirmations ?? [];
+    const first = pending.find((item) => item.confirmation_id === confirmationIds[0]);
+    const expectedVersion =
+      first?.expected_version
+      ?? message.agent?.result?.state_version
+      ?? message.stateVersion;
+    if (!appId || !sessionId || expectedVersion === undefined) {
+      throw new Error('В сообщении нет данных сессии для подтверждения операции.');
+    }
+    if (appId !== 'research-board' && appId !== 'project-planner' && appId !== 'data-explorer') {
+      throw new Error(`Подтверждение из чата не поддерживается для «${appId}».`);
+    }
+
+    const ownerConversationId = conversation.id;
+    const remoteConversationId = conversation.remoteId ?? ownerConversationId;
+    setConfirmationError(null);
+
+    const settleMessage = (
+      confirmationId: string,
+      outcome: ConfirmationOutcome,
+      stateVersion: number,
+    ) => {
+      setConversations((items) => items.map((item) => item.id === ownerConversationId
+        ? {
+            ...item,
+            messages: item.messages.map((entry) => {
+              if (entry.id !== message.id || !entry.agent?.result) return entry;
+              return {
+                ...entry,
+                stateVersion,
+                agent: {
+                  ...entry.agent,
+                  result: settlePendingConfirmation(
+                    entry.agent.result,
+                    confirmationId,
+                    outcome,
+                    stateVersion,
+                  ),
+                },
+              };
+            }),
+          }
+        : item));
+    };
+
+    let currentVersion = expectedVersion;
+    let latestFresh: MiniAppSession | null = null;
+    try {
+      for (const confirmationId of confirmationIds) {
+        let fresh: MiniAppSession;
+        try {
+          if (appId === 'research-board') {
+            fresh = toMiniAppSession(
+              appId,
+              await confirmResearchBoard(sessionId, confirmationId, decision, currentVersion),
+              remoteConversationId,
+            );
+          } else if (appId === 'project-planner') {
+            fresh = toMiniAppSession(
+              appId,
+              await confirmProjectPlanner(sessionId, confirmationId, decision, currentVersion),
+              remoteConversationId,
+            );
+          } else {
+            fresh = toMiniAppSession(
+              appId,
+              await confirmDataExplorer(sessionId, confirmationId, decision, currentVersion),
+              remoteConversationId,
+            );
+          }
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 409) {
+            let latest: MiniAppSession | null = null;
+            try {
+              latest = await fetchMiniAppSession(appId, sessionId, remoteConversationId);
+              handleSessionChange(latest);
+              openApp(appId, latest.session_id);
+            } catch {
+              // У холста свой путь повторной попытки; карточка всё равно покажет конфликт.
+            }
+            const currentOnServer = latest?.state_version ?? currentVersion;
+            settleMessage(confirmationId, 'stale', currentOnServer);
+            // Сверка истории заменит локальное состояние карточки состоянием из
+            // аудита, поэтому подтверждение, решённое в другом месте или
+            // устаревшее после смены версии, перестанет предлагать мёртвые кнопки.
+            // Уведомление живёт в чате, а не только в перемонтированной карточке,
+            // чтобы оставаться видимым.
+            await loadHistory({ id: ownerConversationId, remoteId: remoteConversationId });
+            setConfirmationError(
+              latest && currentOnServer !== currentVersion
+                ? `Сессия уже изменилась (актуальная версия ${currentOnServer}). Операция помечена как устаревшая — повторите задачу агенту, если она ещё нужна.`
+                : `Подтверждение уже не действует: ${describeError(error)}. Карточка обновлена.`,
+            );
+            return;
+          }
+          throw error;
+        }
+        currentVersion = fresh.state_version;
+        handleSessionChange(fresh);
+        settleMessage(confirmationId, decision, currentVersion);
+        latestFresh = fresh;
+      }
+      if (latestFresh) {
+        openApp(appId, latestFresh.session_id);
+        setConnection('online');
+      }
+    } catch (error) {
+      const action = decision === 'approve' ? 'подтвердить' : 'отклонить';
+      throw new Error(`Не удалось ${action} операцию: ${describeError(error)}`);
+    }
+  }
 
   /** Switch the canvas to another session of the same app in this conversation. */
   function selectSession(appId: AppId, sessionId: string | null) {
@@ -2073,6 +2257,12 @@ export function App() {
                   <button type="button" onClick={retryHistory}>Повторить</button>
                 </div>
               )}
+              {confirmationError && (
+                <div className={styles.notice} role="alert">
+                  {confirmationError}
+                  <button type="button" onClick={() => setConfirmationError(null)}>Понятно</button>
+                </div>
+              )}
               {conversation.messages.length === 0 && !conversation.loading && (
                 <div className={styles.welcome}>
                   <h3>Опишите задачу</h3>
@@ -2119,7 +2309,7 @@ export function App() {
                       className={`${styles.message} ${message.role === 'user' ? styles.userMessage : ''} ${message.id === highlightedMessageId ? styles.selectedMessage : ''}`}
                     >
                       <strong>{message.role === 'user' ? 'Вы' : 'Studio'}</strong>
-                      {message.content && <p>{message.content}</p>}
+                      {message.content && !message.agent && <p>{message.content}</p>}
                       {message.attachments && message.attachments.length > 0 && (
                         <ul className={styles.messageAttachments} aria-label="Вложения">
                           {message.attachments.map((file) => (
@@ -2132,7 +2322,19 @@ export function App() {
                         </ul>
                       )}
                       {message.agent && (
-                        <AgentRunCard run={message.agent} onReview={reviewRequest.current} />
+                        <AgentRunCard
+                          run={message.agent}
+                          onReview={reviewRequest.current}
+                          onDecide={(confirmationId, decision) => (
+                            handleAgentConfirmation(message, confirmationId, decision)
+                          )}
+                          onDecideAll={(decision) => {
+                            const ids = (message.agent?.result?.pending_confirmations ?? [])
+                              .map((item) => item.confirmation_id)
+                              .filter((id): id is string => typeof id === 'string' && id.length > 0);
+                            return handleAgentConfirmations(message, ids, decision);
+                          }}
+                        />
                       )}
                       {app && (
                         <div className={styles.launchCard}>

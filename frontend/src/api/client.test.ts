@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   API_BASE_URL,
   ApiError,
+  confirmDataExplorer,
   confirmProjectPlanner,
   confirmResearchBoard,
   createDataExplorerSessionFromFile,
@@ -313,6 +314,30 @@ describe('data explorer', () => {
     expect(JSON.parse(String(init.body))).toEqual({
       expected_version: 2,
       configuration,
+    });
+  });
+
+  it('posts a data-explorer confirmation with decision and expected_version', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+
+    await confirmDataExplorer('sess 1', 'conf/1', 'approve', 4);
+
+    const { url, init } = lastCall();
+    expect(url).toBe(
+      `${API_BASE_URL}/api/data-explorer/sessions/sess%201/confirmations/conf%2F1`,
+    );
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('content-type')).toBe('application/json');
+    expect(JSON.parse(String(init.body))).toEqual({
+      decision: 'approve',
+      expected_version: 4,
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await confirmDataExplorer('sess-1', '42', 'reject', 7);
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({
+      decision: 'reject',
+      expected_version: 7,
     });
   });
 

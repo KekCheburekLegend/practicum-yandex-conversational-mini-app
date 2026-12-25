@@ -888,6 +888,14 @@ export function ProjectPlannerApp(props: MiniAppProps) {
             <span className={styles.formsChevron} data-open={reportOpen ? 'true' : 'false'} aria-hidden="true">›</span>
             Отчёт
           </button>
+          <button
+            type="button"
+            className={`${styles.formsToggle} ${styles.formsTogglePrimary}`}
+            title="Вернуть критический путь и конфликты в диалог"
+            onClick={() => setPanel('handoff')}
+          >
+            Итог в чат
+          </button>
           {pendingConfirmation && (
             <button
               type="button"
@@ -938,12 +946,6 @@ export function ProjectPlannerApp(props: MiniAppProps) {
                 label: 'Экспорт плана',
                 hint: 'Критическая операция: потребуется подтверждение',
                 onSelect: () => setPanel('export'),
-              },
-              {
-                id: 'handoff',
-                label: 'Итог в чат',
-                hint: 'Вернуть критический путь и конфликты в диалог',
-                onSelect: () => setPanel('handoff'),
               },
               ...(exportResult !== null
                 ? [{

@@ -376,6 +376,7 @@ async def collaborate_with_agent(
                             "confirmation_id": confirmation_id,
                             "operation": proposal.operation,
                             "rationale": proposal.rationale,
+                            "expected_version": confirmation.get("expected_version", current_version),
                         }
                     )
                 elif act_resp.status_code == 200:

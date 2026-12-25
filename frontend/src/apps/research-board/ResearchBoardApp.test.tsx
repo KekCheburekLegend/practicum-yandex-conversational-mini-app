@@ -188,7 +188,9 @@ describe('ResearchBoardApp', () => {
   it('shows the unsourced warning before calling runtime handoff', () => {
     renderSession();
 
-    act(() => button('Итог в чат').click());
+    const handoff = button('Итог в чат');
+    expect(handoff.closest('details')).toBeNull();
+    act(() => handoff.click());
     act(() => button('Вернуть итог в чат').click());
 
     expect(container.textContent).toContain('Вернуть итог с предупреждением');

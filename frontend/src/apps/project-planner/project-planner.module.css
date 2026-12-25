@@ -202,6 +202,16 @@
   background: var(--surface-2, #17191a);
 }
 .formsToggle:disabled { opacity: .45; cursor: default; }
+.formsTogglePrimary {
+  color: color-mix(in srgb, var(--accent, #5e6ad2) 78%, white);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, var(--border, #24282a));
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 14%, transparent);
+}
+.formsTogglePrimary:hover:not(:disabled) {
+  color: color-mix(in srgb, var(--accent, #5e6ad2) 65%, white);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 75%, var(--border, #24282a));
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 24%, transparent);
+}
 .formsToggleAlert {
   color: color-mix(in srgb, var(--warning, #e2a03f) 72%, white);
   border-color: color-mix(in srgb, var(--warning, #e2a03f) 45%, var(--border, #24282a));

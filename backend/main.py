@@ -47,6 +47,7 @@ from router.neural import OnnxE5Router, RouterDep
 from runtime.app import router as runtime_router
 from runtime.conversations import router as conversations_router
 from services.agent_hub import OptionalAgentHub
+from services.agent_summary import collaboration_summary
 from services.ai_client import AIError, AIService, AIServiceDep
 
 
@@ -893,22 +894,6 @@ def default_assistant_reply(route: dict, decision: dict) -> str:
     return (route.get("answer") or "").strip() or CHAT_FALLBACK
 
 
-def collaboration_summary(agent: dict) -> str:
-    """Compact, reload-safe text stored in the chat next to the agent card."""
-
-    lines = [(agent.get("reply_text") or "").strip()]
-    applied = len(agent.get("applied_operations") or [])
-    pending = len(agent.get("pending_confirmations") or [])
-    rejected = len(agent.get("rejected_operations") or [])
-    if applied:
-        lines.append(f"Применено операций: {applied}.")
-    if pending:
-        lines.append(f"Ждут подтверждения: {pending}.")
-    if rejected:
-        lines.append(f"Отклонено: {rejected}.")
-    return "\n\n".join(line for line in lines if line).strip() or "Агент не вернул текст."
-
-
 def agent_error_text(status_code: int, detail: object) -> str:
     detail_text = detail if isinstance(detail, str) else ""
     if status_code == 409:
@@ -920,16 +905,37 @@ def agent_error_text(status_code: int, detail: object) -> str:
     return f"Не удалось выполнить задачу (HTTP {status_code}). {detail_text}".strip()
 
 
-async def patch_studio_message(message_id, text: str) -> None:
-    """Replace the provisional route text with the real turn result."""
+async def patch_studio_message(
+        db: AsyncSession,
+        message_id,
+        text: str,
+        *,
+        agent: dict | None = None,
+        app_session_id: str | None = None,
+        state_version: int | None = None,
+) -> None:
+    """Сохраняет итог хода ассистента и структурированный ответ агента."""
 
-    if message_id is None or not text:
+    if message_id is None:
         return
-    async with AsyncSessionLocal() as db:
-        message = await db.get(Message, message_id)
-        if message is not None and message.content != text:
-            message.content = text
-            await db.commit()
+    message = await db.get(Message, message_id)
+    if message is None:
+        return
+    changed = False
+    if text and message.content != text:
+        message.content = text
+        changed = True
+    if agent is not None and message.agent_payload != agent:
+        message.agent_payload = agent
+        changed = True
+    if app_session_id is not None and message.app_session_id != app_session_id:
+        message.app_session_id = app_session_id
+        changed = True
+    if state_version is not None and message.state_version != state_version:
+        message.state_version = state_version
+        changed = True
+    if changed:
+        await db.commit()
 
 
 async def internal_api_call(
@@ -938,10 +944,10 @@ async def internal_api_call(
         path: str,
         body: dict,
 ) -> tuple[int, dict]:
-    """Call our own API without a network hop.
+    """Вызывает собственный API без сетевого перехода.
 
-    The agent hub already uses the same pattern for mini-app actions. Headers
-    are forwarded unchanged so the inner call sees the same user and cookie.
+    Заголовки передаются без изменений, чтобы внутренний вызов видел того же
+    пользователя и cookie.
     """
 
     transport = httpx.ASGITransport(app=request.app)
@@ -959,12 +965,16 @@ async def internal_api_call(
 
 
 @app.post("/api/v1/assistant")
-async def assistant_turn(payload: AssistantRequest, request: Request):
-    """One turn for the unified assistant: route first, then answer or act.
+async def assistant_turn(
+        payload: AssistantRequest,
+        request: Request,
+        db: AsyncSession = Depends(get_db),
+):
+    """Один ход единого ассистента: сначала маршрутизация, затем ответ или действие.
 
-    ``ask`` keeps the previous chat behaviour. ``act`` uses the routed
-    app/session, falls back to the open session when the route is unsure, and
-    never asks the chat model for an answer that the operation result replaces.
+    Режим ``ask`` сохраняет обычный чат. Режим ``act`` использует приложение и
+    сессию из маршрута (или открытую сессию, если маршрут не уверен) и не
+    запрашивает ответ модели, который заменит результат операции.
     """
 
     route_body = payload.model_dump(exclude={"mode", "answer"})
@@ -990,6 +1000,7 @@ async def assistant_turn(payload: AssistantRequest, request: Request):
     if decision["kind"] != "action":
         response["reply_text"] = default_assistant_reply(route, decision)
         await patch_studio_message(
+            db,
             route.get("assistant_message_id"),
             response["reply_text"],
         )
@@ -1023,7 +1034,18 @@ async def assistant_turn(payload: AssistantRequest, request: Request):
         )
         response["reply_text"] = collaboration_summary(agent)
 
-    await patch_studio_message(route.get("assistant_message_id"), response["reply_text"])
+    await patch_studio_message(
+        db,
+        route.get("assistant_message_id"),
+        response["reply_text"],
+        agent=(
+            {**agent, "app_id": decision["app_id"]}
+            if status_code == 200 and isinstance(agent, dict)
+            else None
+        ),
+        app_session_id=decision["session_id"] if status_code == 200 else None,
+        state_version=response["state_version"] if status_code == 200 else None,
+    )
     return response
 
 

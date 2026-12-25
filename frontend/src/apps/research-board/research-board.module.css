@@ -167,6 +167,16 @@
   border-color: var(--border-strong, #353a3d);
   background: var(--surface-2, #17191a);
 }
+.formsTogglePrimary {
+  color: color-mix(in srgb, var(--accent, #5e6ad2) 78%, white);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 55%, var(--border, #24282a));
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 14%, transparent);
+}
+.formsTogglePrimary:hover {
+  color: color-mix(in srgb, var(--accent, #5e6ad2) 65%, white);
+  border-color: color-mix(in srgb, var(--accent, #5e6ad2) 75%, var(--border, #24282a));
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 24%, transparent);
+}
 .formsChevron {
   display: inline-block;
   font-size: 10px;

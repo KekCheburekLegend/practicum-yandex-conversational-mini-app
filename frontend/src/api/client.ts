@@ -325,6 +325,25 @@ export function saveDataExplorerConfig(
   });
 }
 
+/**
+ * Подтверждает или отклоняет критическое действие Data Explorer (сброс
+ * конфигурации или экспорт). Эндпоинт требует и `decision`, и `expected_version`.
+ */
+export function confirmDataExplorer(
+  id: string,
+  confirmationId: string,
+  decision: ConfirmationDecision,
+  expectedVersion: number,
+): Promise<DataExplorerSession> {
+  return request<DataExplorerSession>(
+    `${DATA_EXPLORER_PATH}/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(confirmationId)}`,
+    {
+      method: 'POST',
+      body: { decision, expected_version: expectedVersion },
+    },
+  );
+}
+
 export function handoffDataExplorer(
   id: string,
   version?: number,

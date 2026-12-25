@@ -124,7 +124,7 @@ export const capabilityGroups: CapabilityGroup[] = [
         label: 'Критические действия (сброс/экспорт)',
         endpoint: 'POST …/actions · /confirmations/{id}',
         status: 'partial',
-        note: 'Эндпоинты подтверждений есть; в интерфейсе Explorer их диалога нет.',
+        note: 'Эндпоинт подтверждений используется карточкой агента в чате; отдельного диалога для них в интерфейсе Explorer нет.',
       },
       {
         label: 'Журнал изменений Explorer',

@@ -18,6 +18,7 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 import { createProjectPlannerSession } from '../../api';
+import { toMiniAppSession } from '../types';
 import { ProjectPlannerApp } from './ProjectPlannerApp';
 
 const blankView: ProjectPlannerSession = {
@@ -66,6 +67,19 @@ describe('ProjectPlannerApp launch', () => {
     ));
   }
 
+  function renderSession() {
+    act(() => root.render(
+      <ProjectPlannerApp
+        appId="project-planner"
+        conversationId="conversation-1"
+        session={toMiniAppSession('project-planner', blankView, 'conversation-1')}
+        onSessionChange={onSessionChange}
+        onHandoff={onHandoff}
+        onInspect={onInspect}
+      />,
+    ));
+  }
+
   function button(label: string): HTMLButtonElement {
     const match = [...container.querySelectorAll('button')]
       .find((item) => item.textContent?.trim() === label);
@@ -93,5 +107,21 @@ describe('ProjectPlannerApp launch', () => {
     );
     expect(container.textContent).toContain('Пустой план создан');
     expect(container.textContent).toContain('План пуст — добавьте первую задачу.');
+  });
+
+  it('keeps «Итог в чат» visible next to the actions menu instead of inside it', () => {
+    renderSession();
+
+    const handoff = button('Итог в чат');
+    expect(handoff.closest('details')).toBeNull();
+    expect(handoff.title).toContain('критический путь');
+    expect(
+      [...container.querySelectorAll('[role="menu"] button')]
+        .some((item) => item.textContent?.trim() === 'Итог в чат'),
+    ).toBe(false);
+
+    act(() => handoff.click());
+    expect(container.querySelector('[data-panel="handoff"]')?.textContent)
+      .toContain('Вернуть итог в чат');
   });
 });

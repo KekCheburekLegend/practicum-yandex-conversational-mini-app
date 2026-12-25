@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import AppSession, AuditEvent, Conversation, StateVersion
@@ -221,7 +221,8 @@ class BaseAppStore:
 
         active_state = current_state
         if next_payload != current_state.payload:
-            new_ver = session_row.current_version + 1
+            old_ver = session_row.current_version
+            new_ver = old_ver + 1
             active_state = StateVersion(
                 app_session_id=session_id,
                 state_version=new_ver,
@@ -232,6 +233,21 @@ class BaseAppStore:
             session_row.current_version = new_ver
             self.db.add(active_state)
             await self.db.flush()
+            # Подтверждения из того же пакета созданы на старой версии, но
+            # пользователь всё ещё может применить их по одному: переносим их
+            # ожидаемую версию, чтобы ручное изменение состояния не смешивалось
+            # с последовательным подтверждением операций агента.
+            await self.db.execute(
+                update(AuditEvent)
+                .where(
+                    AuditEvent.app_session_id == session_id,
+                    AuditEvent.decision == "pending",
+                    AuditEvent.state_version == old_ver,
+                    AuditEvent.id != audit_row.id,
+                )
+                .values(state_version=new_ver)
+                .execution_options(synchronize_session=False)
+            )
 
         audit_row.decision = "executed"
         audit_row.resolved_at = datetime.now(UTC)

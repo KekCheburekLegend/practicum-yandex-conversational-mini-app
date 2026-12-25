@@ -36,3 +36,36 @@
   font-size: 10px;
 }
 .review:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+
+.pendingText { display: flex; flex-wrap: wrap; gap: 5px; align-items: baseline; }
+.bulkDecisions { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.decisions { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.approve,
+.reject {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+.approve {
+  color: var(--success, #4c9a6a);
+  border-color: color-mix(in srgb, var(--success, #4c9a6a) 42%, var(--border));
+  background: color-mix(in srgb, var(--success, #4c9a6a) 8%, transparent);
+}
+.approve:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success, #4c9a6a) 18%, transparent);
+}
+.reject {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+}
+.reject:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+.approve:disabled,
+.reject:disabled { opacity: .55; cursor: progress; }
+.decisionError { margin: 0; color: var(--danger); font-size: 10px; line-height: 1.5; }

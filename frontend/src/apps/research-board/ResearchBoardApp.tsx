@@ -639,14 +639,16 @@ export function ResearchBoardApp(props: MiniAppProps) {
               hint: 'Критическая операция: потребуется подтверждение',
               onSelect: () => openPanel('export'),
             },
-            {
-              id: 'handoff',
-              label: 'Итог в чат',
-              hint: 'Вернуть сводку доски в диалог Studio',
-              onSelect: () => openPanel('handoff'),
-            },
           ]}
         />
+        <button
+          type="button"
+          className={`${styles.formsToggle} ${styles.formsTogglePrimary}`}
+          title="Вернуть сводку доски в диалог Studio"
+          onClick={() => openPanel('handoff')}
+        >
+          Итог в чат
+        </button>
         <button
           type="button"
           className={styles.formsToggle}

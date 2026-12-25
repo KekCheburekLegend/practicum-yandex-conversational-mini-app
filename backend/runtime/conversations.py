@@ -1,7 +1,7 @@
-"""Conversation history for the Chat Shell.
+"""История диалогов для оболочки чата.
 
-The history endpoint is part of the shared runtime because it must expose the
-handoff messages produced by every mini-app, not only by one app module.
+Эндпоинт общий для всего runtime, потому что должен отдавать сообщения
+handoff от любого mini-app, а не только от одного модуля.
 """
 
 from typing import Annotated
@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
 from core.security import CurrentUserDep, verify_conversation_access
-from models.tables import AppSession, Conversation, Message, RouteTrace, Dataset
+from models.tables import AppSession, AuditEvent, Conversation, Message, RouteTrace, Dataset
+from services.agent_summary import collaboration_summary, reconcile_agent_payload
 from services.storage_s3 import S3Dep
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["Runtime"])
@@ -74,20 +75,83 @@ async def get_history(
         .where(Message.conversation_id == conversation.id)
         .order_by(Message.id.asc())
     )
+    rows = message_res.all()
+
+    # Структурированный результат агента хранит ожидающие подтверждения, а
+    # решения по ним лежат в общем журнале аудита. Сверяем их при чтении,
+    # чтобы после перезагрузки карточка показывала актуальный статус.
+    pending_ids: set[int] = set()
+    for message, _trace in rows:
+        payload = message.agent_payload
+        if not isinstance(payload, dict):
+            continue
+        for item in payload.get("pending_confirmations") or []:
+            cid = item.get("confirmation_id") if isinstance(item, dict) else None
+            if cid is not None and str(cid).isdigit():
+                pending_ids.add(int(cid))
+
+    audit_states: dict[tuple[str, int], dict] = {}
+    session_versions: dict[str, int] = {}
+    if pending_ids:
+        audit_res = await db.execute(
+            select(AuditEvent).where(AuditEvent.id.in_(pending_ids))
+        )
+        for audit in audit_res.scalars().all():
+            audit_states[(audit.app_session_id, audit.id)] = {
+                "decision": audit.decision,
+                "state_version": audit.state_version,
+            }
+        session_ids = {
+            message.app_session_id for message, _ in rows if message.app_session_id
+        }
+        if session_ids:
+            session_res = await db.execute(
+                select(AppSession.id, AppSession.current_version).where(
+                    AppSession.id.in_(session_ids)
+                )
+            )
+            session_versions = {sid: version for sid, version in session_res.all()}
+
     messages = []
     last_user_content: str | None = None
-    for message, trace in message_res.all():
+    for message, trace in rows:
         if message.role == "user":
             last_user_content = message.content
+
+        agent_payload = None
+        if isinstance(message.agent_payload, dict):
+            audits: dict[str, dict] = {}
+            if message.app_session_id:
+                for item in message.agent_payload.get("pending_confirmations") or []:
+                    cid = item.get("confirmation_id") if isinstance(item, dict) else None
+                    if cid is not None and str(cid).isdigit():
+                        audit = audit_states.get((message.app_session_id, int(cid)))
+                        if audit is not None:
+                            audits[str(cid)] = audit
+            agent_payload = reconcile_agent_payload(
+                message.agent_payload,
+                session_version=(
+                    session_versions.get(message.app_session_id)
+                    if message.app_session_id
+                    else None
+                ),
+                audits=audits,
+            )
+
+        content = message.content
+        if agent_payload is not None and agent_payload != message.agent_payload:
+            content = collaboration_summary(agent_payload)
+
         messages.append(
             {
                 "message_id": message.id,
                 "role": message.role,
-                "content": message.content,
+                "content": content,
                 "dataset_id": message.dataset_id,
                 "app_session_id": message.app_session_id,
                 "state_version": message.state_version,
                 "handoff_payload": message.handoff_payload,
+                "agent_payload": agent_payload,
                 "created_at": message.created_at,
                 "source_query": message.content if message.role == "user" else last_user_content,
                 "inspect": {

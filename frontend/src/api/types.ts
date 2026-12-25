@@ -211,11 +211,18 @@ export interface CollaborateResponse {
     confirmation_id?: string | null;
     operation: unknown;
     rationale?: string;
+    expected_version?: number;
   }>;
-  rejected_operations: Array<{ operation: unknown; error?: string }>;
+  rejected_operations: Array<{ operation: unknown; error?: string; rationale?: string }>;
   proposed_operations: CollaborateOperation[];
   warnings: string[];
   handoff_to_app: string | null;
+}
+
+/** Структурированный результат агента, сохранённый рядом с сообщением в истории. */
+export interface StoredAgentPayload extends CollaborateResponse {
+  /** Приложение, в котором выполнялась операция; добавляет эндпоинт ассистента. */
+  app_id?: string;
 }
 
 /** POST /api/v1/assistant body: one composer for questions and actions. */
@@ -308,6 +315,8 @@ export interface ChatMessage {
   app_session_id?: string | null;
   state_version?: number | null;
   handoff_payload?: unknown;
+  /** Структурированный результат ИИ-агента; восстанавливает карточку после перезагрузки. */
+  agent_payload?: StoredAgentPayload | null;
   /** Query of the user message this studio turn responds to. */
   source_query?: string | null;
   inspect?: ConversationHistoryInspect | null;
