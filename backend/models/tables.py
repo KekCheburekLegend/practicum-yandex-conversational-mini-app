@@ -158,6 +158,44 @@ class RouteTrace(Base):
     message: Mapped["Message"] = relationship(back_populates="route_trace")
 
 
+class LlmConnection(Base):
+    """Пользовательское подключение к OpenAI-совместимому LLM-провайдеру."""
+
+    __tablename__ = "llm_connections"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    base_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    model: Mapped[str] = mapped_column(String(256), nullable=False)
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extra_body: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class UserLlmPreference(Base):
+    """Выбранная пользователем активная модель (NULL — модель студии)."""
+
+    __tablename__ = "user_llm_preferences"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    connection_id: Mapped[str | None] = mapped_column(
+        ForeignKey("llm_connections.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class AuditEvent(Base):
     """Confirmation Gate и журнал аудита критических операций."""
     __tablename__ = "audit_events"

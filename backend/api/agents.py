@@ -18,10 +18,12 @@ from services.agent_hub import (
     AgentResponseError,
     AgentSessionContext,
     OpenAICompatibleAgent,
+    OpenAISDKAgent,
     OptionalAgentHub,
     WebhookAgent,
 )
-from services.ai_client import AIError, AITimeoutError
+from services.ai_client import AIConfig, AIError, AITimeoutError
+from services.llm_connections import get_active_connection, get_connection_service
 
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
 
@@ -228,14 +230,6 @@ async def collaborate_with_agent(
         current_user: CurrentUserDep,
         hub: OptionalAgentHub = Depends(get_agent_hub),
 ) -> CollaborateResponse:
-    if not hub.enabled:
-        return CollaborateResponse(
-            status="disabled",
-            agent_id="none",
-            reply_text="Режим ИИ-агента отключён в настройках сервера.",
-            state_version=body.expected_version or 0,
-        )
-
     manifest_model = registry.get(body.app_id)
     if manifest_model is None:
         raise HTTPException(status_code=404, detail=f"Неизвестное приложение: '{body.app_id}'")
@@ -252,9 +246,36 @@ async def collaborate_with_agent(
             state_version=body.expected_version or 0,
         )
 
+    # Пользовательское подключение LLM из настроек важнее глобального агента:
+    # выбранная модель должна работать и в чате, и в действиях ассистента.
+    # Явно указанный agent_id по-прежнему уходит в глобальный hub.
+    user_connection = None
+    if body.agent_id is None:
+        user_connection = await get_active_connection(current_user.id, AsyncSessionLocal)
+
+    if not hub.enabled and user_connection is None:
+        return CollaborateResponse(
+            status="disabled",
+            agent_id="none",
+            reply_text="Режим ИИ-агента отключён в настройках сервера.",
+            state_version=body.expected_version or 0,
+        )
+
     enforce_ai_rate_limit(current_user)
 
-    agent = hub.resolve(body.agent_id)
+    if user_connection is not None:
+        defaults_service = getattr(request.app.state, "ai_service", None)
+        defaults = getattr(defaults_service, "config", None)
+        if not isinstance(defaults, AIConfig):
+            defaults = AIConfig()
+        user_service = await get_connection_service(user_connection, defaults)
+        agent = OpenAISDKAgent(
+            ai_service=user_service,
+            agent_id="user-model",
+            supported_apps=["*"],
+        )
+    else:
+        agent = hub.resolve(body.agent_id)
     if agent.agent_id == "none":
         return CollaborateResponse(
             status="no_agent",
@@ -325,12 +346,21 @@ async def collaborate_with_agent(
         try:
             agent_result = await agent.collaborate(ctx)
         except AITimeoutError as exc:
-            raise HTTPException(
-                status_code=504,
-                detail=f"ИИ-провайдер не ответил вовремя: {exc}",
-            ) from exc
+            if user_connection is not None:
+                detail = f"Модель «{user_connection.name}» не ответила вовремя: {exc}"
+            else:
+                detail = f"ИИ-провайдер не ответил вовремя: {exc}"
+            raise HTTPException(status_code=504, detail=detail) from exc
         except (AIError, AgentResponseError, httpx.HTTPError) as exc:
-            raise HTTPException(status_code=502, detail=f"Ошибка внешнего ИИ-агента: {exc}") from exc
+            if user_connection is not None:
+                detail = (
+                    f"Модель «{user_connection.name}» не смогла выполнить действие: {exc}. "
+                    "Проверьте поддержку инструментов (tool calling) кнопкой «Проверить» "
+                    "в настройках → «Модели ИИ» или вернитесь на «Модель студии»."
+                )
+            else:
+                detail = f"Ошибка внешнего ИИ-агента: {exc}"
+            raise HTTPException(status_code=502, detail=detail) from exc
 
         applied: list[dict[str, Any]] = []
         pending: list[dict[str, Any]] = []

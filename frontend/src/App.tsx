@@ -14,6 +14,7 @@ import { JsonTree } from './JsonTree';
 import { appIconName, StudioIcon } from './StudioIcon';
 import { AuthPanel } from './auth/AuthPanel';
 import { AppearancePanel } from './settings/AppearancePanel';
+import { ModelsPanel } from './settings/ModelsPanel';
 import { useAppearance } from './settings/useAppearance';
 import {
   getConversationHistory,
@@ -810,6 +811,7 @@ export function App() {
   const [activeApp, setActiveApp] = useState<AppId>(DEFAULT_APP_ID);
   const [authAttempt, setAuthAttempt] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'appearance' | 'models'>('appearance');
   const [moreOpen, setMoreOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(
     () => typeof window === 'undefined' || window.innerWidth > 900,
@@ -2508,17 +2510,69 @@ export function App() {
             <button type="button" className={styles.modalClose} onClick={() => setSettingsOpen(false)} aria-label="Закрыть настройки">
               <StudioIcon name="close" />
             </button>
-            <AppearancePanel
-              theme={theme}
-              accent={accent}
-              setTheme={setTheme}
-              setAccent={setAccent}
-              onReplayTour={() => {
-                setSettingsOpen(false);
-                openAssistant();
-              }}
-              onClose={() => setSettingsOpen(false)}
-            />
+            {(() => {
+              const tabs = [
+                { id: 'appearance', label: 'Интерфейс' },
+                { id: 'models', label: 'Модели ИИ' },
+              ] as const;
+              const selectTab = (next: (typeof tabs)[number]['id']) => {
+                setSettingsTab(next);
+                requestAnimationFrame(() => {
+                  document.getElementById(`settings-tab-${next}`)?.focus();
+                });
+              };
+              return (
+                <>
+                  <div
+                    className={styles.modalTabs}
+                    role="tablist"
+                    aria-label="Настройки"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                      event.preventDefault();
+                      const index = tabs.findIndex((item) => item.id === settingsTab);
+                      const delta = event.key === 'ArrowRight' ? 1 : -1;
+                      selectTab(tabs[(index + delta + tabs.length) % tabs.length].id);
+                    }}
+                  >
+                    {tabs.map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        id={`settings-tab-${tab.id}`}
+                        aria-controls="settings-panel"
+                        aria-selected={settingsTab === tab.id}
+                        tabIndex={settingsTab === tab.id ? 0 : -1}
+                        onClick={() => setSettingsTab(tab.id)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div
+                    role="tabpanel"
+                    id="settings-panel"
+                    aria-labelledby={`settings-tab-${settingsTab}`}
+                  >
+                    {settingsTab === 'appearance' && (
+                      <AppearancePanel
+                        theme={theme}
+                        accent={accent}
+                        setTheme={setTheme}
+                        setAccent={setAccent}
+                        onReplayTour={() => {
+                          setSettingsOpen(false);
+                          openAssistant();
+                        }}
+                        onClose={() => setSettingsOpen(false)}
+                      />
+                    )}
+                    {settingsTab === 'models' && <ModelsPanel />}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
