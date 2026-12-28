@@ -19,6 +19,11 @@ import type {
   DataExplorerFixture,
   DataExplorerPayload,
   DataExplorerSession,
+  LlmConnection,
+  LlmConnectionInput,
+  LlmConnectionTestInput,
+  LlmConnectionTestResult,
+  LlmConnectionsResponse,
   PlannerOperation,
   ProjectPlannerHandoff,
   ProjectPlannerLaunchInput,
@@ -595,6 +600,59 @@ export function getAgentsStatus(appId?: AppId): Promise<AgentsStatus> {
  */
 export function collaborateWithAgent(input: CollaborateRequest): Promise<CollaborateResponse> {
   return request<CollaborateResponse>('/api/v1/agents/collaborate', {
+    method: 'POST',
+    body: { ...input },
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* User LLM connections                                                       */
+/* -------------------------------------------------------------------------- */
+
+/** Lists the user's own LLM providers, the active choice and the studio model. */
+export function getLlmConnections(): Promise<LlmConnectionsResponse> {
+  return request<LlmConnectionsResponse>('/api/v1/llm/connections');
+}
+
+export function createLlmConnection(input: LlmConnectionInput): Promise<LlmConnection> {
+  return request<LlmConnection>('/api/v1/llm/connections', {
+    method: 'POST',
+    body: { ...input },
+  });
+}
+
+/** Empty `api_key` keeps the stored key untouched on the backend. */
+export function updateLlmConnection(
+  connectionId: string,
+  input: Partial<LlmConnectionInput>,
+): Promise<LlmConnection> {
+  return request<LlmConnection>(`/api/v1/llm/connections/${encodeURIComponent(connectionId)}`, {
+    method: 'PATCH',
+    body: { ...input },
+  });
+}
+
+export function deleteLlmConnection(connectionId: string): Promise<void> {
+  return request<void>(`/api/v1/llm/connections/${encodeURIComponent(connectionId)}`, {
+    method: 'DELETE',
+  });
+}
+
+/** `null` switches back to the studio model from server env. */
+export function setActiveLlmConnection(
+  connectionId: string | null,
+): Promise<{ active_connection_id: string | null }> {
+  return request<{ active_connection_id: string | null }>('/api/v1/llm/preferences', {
+    method: 'PUT',
+    body: { connection_id: connectionId },
+  });
+}
+
+/** Probes a saved connection or unsaved form values before the user picks it. */
+export function testLlmConnection(
+  input: LlmConnectionTestInput,
+): Promise<LlmConnectionTestResult> {
+  return request<LlmConnectionTestResult>('/api/v1/llm/connections/test', {
     method: 'POST',
     body: { ...input },
   });

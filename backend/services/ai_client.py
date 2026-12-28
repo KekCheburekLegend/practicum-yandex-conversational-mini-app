@@ -65,6 +65,8 @@ class AIConfig(BaseModel):
     max_history_messages: int = Field(default=20, ge=0, le=200)
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     extra_body: dict[str, Any] | None = None
+    # Название пользовательского подключения; None — модель студии из env.
+    connection_name: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "AIConfig":
