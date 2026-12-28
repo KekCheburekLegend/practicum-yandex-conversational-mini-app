@@ -55,6 +55,11 @@ def test_collaborate_does_not_misread_a_question_about_the_current_session(monke
 
     monkeypatch.setattr(agents, "enforce_ai_rate_limit", lambda user: None)
 
+    async def no_user_connection(user_id, session_factory=None):
+        return None
+
+    monkeypatch.setattr(agents, "get_active_connection", no_user_connection)
+
     with pytest.raises(AgentReached):
         asyncio.run(
             agents.collaborate_with_agent(
