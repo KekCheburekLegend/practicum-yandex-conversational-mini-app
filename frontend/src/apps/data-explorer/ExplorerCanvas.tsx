@@ -375,10 +375,12 @@ function DistributionChart({ view }: { view: DataExplorerSchemaView }) {
         <div className={styles.histogram} role="img" aria-label={`Гистограмма колонки ${column}`}>
           {histogram.bins.map((bin, index) => (
             <div key={index} className={styles.histColumn} title={`${formatNumber(bin.from)} – ${formatNumber(bin.to)}: ${bin.count}`}>
-              <span
-                className={styles.histBar}
-                style={{ height: `${Math.max(3, (bin.count / histogram.max) * 100)}%` }}
-              />
+              <span className={styles.histPlot}>
+                <span
+                  className={styles.histBar}
+                  style={{ height: `${Math.max(3, (bin.count / histogram.max) * 100)}%` }}
+                />
+              </span>
               <span className={styles.histCount}>{bin.count}</span>
               <span className={styles.histRange}>
                 {formatNumber(bin.from)}–{formatNumber(bin.to)}
@@ -542,7 +544,7 @@ function Dashboard({
 export function ExplorerCanvas({ filename, view, config, mode, onAction }: Props) {
   const numericColumns = view.profile.numericColumns;
   return (
-    <section className={styles.canvas} aria-label="Data Explorer canvas">
+    <section className={styles.canvas} data-mode={mode} aria-label="Data Explorer canvas">
       <header className={styles.canvasHeader}>
         <div>
           <span className={styles.eyebrow}>Data Explorer</span>

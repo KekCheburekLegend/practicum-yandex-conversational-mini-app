@@ -213,6 +213,25 @@ class PlanAssessment:
                 )
             )
 
+        # Конфликт 3b: Срыв личного дедлайна задачи
+        for tid in topo_order:
+            task = self.tasks_map[tid]
+            if task.deadline_day is not None and ef[tid] > task.deadline_day:
+                overrun = ef[tid] - task.deadline_day
+                self.conflicts.append(
+                    PlanConflict(
+                        id=f"conflict-task-deadline-{tid}",
+                        type="deadline_overrun",
+                        severity="critical",
+                        task_ids=[tid],
+                        message=(
+                            f"Задача '{task.title}' завершается в день {ef[tid]}, "
+                            f"позже личного дедлайна {task.deadline_day} дн. "
+                            f"(просрочка {overrun} дн.)"
+                        ),
+                    )
+                )
+
         # Конфликт 4: Перегрузка исполнителя (накладка параллельных задач)
         by_assignee: dict[str, list[str]] = defaultdict(list)
         for tid in topo_order:

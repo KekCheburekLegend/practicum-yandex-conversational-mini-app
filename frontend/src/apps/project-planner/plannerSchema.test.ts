@@ -383,8 +383,7 @@ describe('planner action mapping', () => {
     ]);
     expect(isCriticalPlannerAction('delete_task')).toBe(true);
     expect(isCriticalPlannerAction('bulk_shift_durations')).toBe(true);
-    // Export is a plain button now: it is not asked for a confirmation.
-    expect(isCriticalPlannerAction('export')).toBe(false);
+    expect(isCriticalPlannerAction('export')).toBe(true);
     expect(isCriticalPlannerAction('update_task')).toBe(false);
 
     const plan = planFromPayload(webRelease);

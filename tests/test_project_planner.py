@@ -130,6 +130,30 @@ def test_positive_lags_do_not_create_dependency_overlap():
     assert PlanAssessment(plan).conflicts == []
 
 
+def test_task_level_deadline_overrun_is_reported():
+    late = Plan(
+        title="Task deadline",
+        tasks=[
+            Task(id="a", title="Long task", assignee="A", duration_days=4, deadline_day=3),
+        ],
+    )
+    assessment = PlanAssessment(late)
+    assert [conflict.type for conflict in assessment.conflicts] == ["deadline_overrun"]
+    conflict = assessment.conflicts[0]
+    assert conflict.id == "conflict-task-deadline-a"
+    assert conflict.task_ids == ["a"]
+    assert conflict.severity == "critical"
+    assert "личного дедлайна" in conflict.message
+
+    on_time = Plan(
+        title="Task deadline ok",
+        tasks=[
+            Task(id="a", title="Fits", assignee="A", duration_days=3, deadline_day=3),
+        ],
+    )
+    assert PlanAssessment(on_time).conflicts == []
+
+
 def test_same_assignee_tasks_keep_assignee_overload_separate():
     plan = Plan(
         title="Assignee overlap",

@@ -156,6 +156,15 @@ describe('configFromPayload', () => {
     expect(toApiConfiguration(cloneConfig(config))).toEqual(config);
     expect(configsEqual(config, cloneConfig(config))).toBe(true);
     expect(configsEqual(config, emptyConfig())).toBe(false);
+    // Formulas are local-only and never part of the saved configuration, so
+    // they cannot make the config dirty or leak into the API payload.
+    const withFormula = {
+      ...config,
+      filters: [{ column: 'category' as const, operator: 'eq' as const, value: 'книги' }],
+      formulas: [{ name: 'total', text: 'total = amount * 2' }],
+    };
+    expect(configsEqual(withFormula, config)).toBe(true);
+    expect(toApiConfiguration(withFormula)).toEqual(config);
   });
 });
 
@@ -458,8 +467,10 @@ describe('applyConfigAction', () => {
       group_by: 'category',
       what_if: { column: 'amount', operation: 'multiply' as const, value: 2 },
     };
+    // Reset and export are server-gated critical actions, not local edits.
     const reset = applyConfigAction(config, action('reset', {}), context);
-    expect(reset.config).toEqual(emptyConfig());
+    expect(reset.handled).toBe(false);
+    expect(reset.config).toBe(config);
 
     const unknown = applyConfigAction(config, action('export', {}), context);
     expect(unknown.handled).toBe(false);

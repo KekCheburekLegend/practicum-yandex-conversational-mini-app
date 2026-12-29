@@ -10,9 +10,12 @@ vi.mock('../../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api')>();
   return {
     ...actual,
+    confirmDataExplorer: vi.fn(),
     createDataExplorerSessionFromFile: vi.fn(),
     createDataExplorerSessionFromFixture: vi.fn(),
+    getDataExplorerAudit: vi.fn(),
     getDataExplorerSession: vi.fn(),
+    requestDataExplorerAction: vi.fn(),
     runtimeHandoff: vi.fn(),
     saveDataExplorerConfig: vi.fn(),
   };
@@ -20,7 +23,10 @@ vi.mock('../../api', async (importOriginal) => {
 
 import {
   ApiError,
+  confirmDataExplorer,
   createDataExplorerSessionFromFixture,
+  getDataExplorerAudit,
+  requestDataExplorerAction,
   runtimeHandoff,
   saveDataExplorerConfig,
 } from '../../api';
@@ -125,7 +131,7 @@ describe('DataExplorerApp', () => {
     expect(container.textContent).toContain('Rows4');
     expect(container.querySelector('table')?.textContent).toContain('книги');
     expect(container.textContent).toContain('Группировка:');
-    expect(container.textContent).toContain('+ Вычисляемая');
+    expect(container.textContent).not.toContain('+ Вычисляемая');
   });
 
   it('keeps forms closed until a tool button is pressed', () => {
@@ -253,6 +259,114 @@ describe('DataExplorerApp', () => {
         session_id: 'session-1',
         data: session.data,
       }),
+    );
+  });
+
+  it('requests reset through the server gate and applies it only after approval', async () => {
+    const pendingView: DataExplorerSession = {
+      ...savedView,
+      state: { ...savedView.state, state_version: 1 },
+      confirmation: {
+        id: 'conf-1',
+        status: 'pending',
+        expected_version: 1,
+        operation: { action: 'reset_configuration' },
+      },
+    };
+    const resetView: DataExplorerSession = {
+      ...savedView,
+      state: {
+        ...savedView.state,
+        state_version: 2,
+        payload: {
+          ...savedView.state.payload,
+          configuration: {},
+        },
+      },
+      confirmation: {
+        id: 'conf-1',
+        status: 'executed',
+        reset: true,
+        operation: { action: 'reset_configuration' },
+      },
+    };
+    vi.mocked(requestDataExplorerAction).mockResolvedValue(pendingView);
+    vi.mocked(confirmDataExplorer).mockResolvedValue(resetView);
+    vi.mocked(getDataExplorerAudit).mockResolvedValue({ events: [] });
+    render();
+
+    await act(async () => {
+      const reset = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Сбросить настройки');
+      reset?.click();
+    });
+
+    expect(requestDataExplorerAction).toHaveBeenCalledWith(
+      'session-1',
+      1,
+      'reset_configuration',
+    );
+    // Nothing is applied before the user confirms.
+    expect(onSessionChange).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Сбросить настройки?');
+    expect(confirmDataExplorer).not.toHaveBeenCalled();
+
+    await act(async () => {
+      const approve = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Сбросить');
+      approve?.click();
+    });
+
+    expect(confirmDataExplorer).toHaveBeenCalledWith(
+      'session-1',
+      'conf-1',
+      'approve',
+      1,
+    );
+    expect(onSessionChange).toHaveBeenCalledWith(
+      expect.objectContaining({ session_id: 'session-1', state_version: 2 }),
+    );
+    expect(container.textContent).toContain('Настройки сброшены: версия 2.');
+  });
+
+  it('rejects a pending critical action without changing state', async () => {
+    const pendingView: DataExplorerSession = {
+      ...savedView,
+      state: { ...savedView.state, state_version: 1 },
+      confirmation: {
+        id: 'conf-2',
+        status: 'pending',
+        expected_version: 1,
+        operation: { action: 'export' },
+      },
+    };
+    const rejectedView: DataExplorerSession = {
+      ...pendingView,
+      confirmation: { id: 'conf-2', status: 'rejected', operation: { action: 'export' } },
+    };
+    vi.mocked(requestDataExplorerAction).mockResolvedValue(pendingView);
+    vi.mocked(confirmDataExplorer).mockResolvedValue(rejectedView);
+    vi.mocked(getDataExplorerAudit).mockResolvedValue({ events: [] });
+    render();
+
+    await act(async () => {
+      const exportButton = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Экспорт снимка');
+      exportButton?.click();
+    });
+
+    expect(requestDataExplorerAction).toHaveBeenCalledWith('session-1', 1, 'export');
+
+    await act(async () => {
+      const reject = [...container.querySelectorAll('button')]
+        .find(candidate => candidate.textContent === 'Отклонить');
+      reject?.click();
+    });
+
+    expect(confirmDataExplorer).toHaveBeenCalledWith('session-1', 'conf-2', 'reject', 1);
+    expect(container.textContent).toContain('Действие отклонено.');
+    expect(onSessionChange).toHaveBeenCalledWith(
+      expect.objectContaining({ state_version: 1 }),
     );
   });
 });

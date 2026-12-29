@@ -234,6 +234,34 @@ describe('project planner CPM assessment', () => {
     expect(hasCriticalConflict(assessment)).toBe(true);
   });
 
+  it('reports a task-level deadline overrun independently of the project deadline', () => {
+    const assessment = assessPlan({
+      title: 'Task deadline',
+      tasks: [
+        { id: 'a', title: 'Long task', assignee: 'A', duration_days: 4, deadline_day: 3 },
+      ],
+      dependencies: [],
+    });
+
+    expect(assessment.conflicts).toHaveLength(1);
+    expect(assessment.conflicts[0]).toMatchObject({
+      id: 'conflict-task-deadline-a',
+      type: 'deadline_overrun',
+      severity: 'critical',
+      task_ids: ['a'],
+    });
+    expect(assessment.conflicts[0].message).toContain('личного дедлайна 3 дн.');
+
+    const onTime = assessPlan({
+      title: 'On time',
+      tasks: [
+        { id: 'a', title: 'Fits', assignee: 'A', duration_days: 3, deadline_day: 3 },
+      ],
+      dependencies: [],
+    });
+    expect(onTime.conflicts).toEqual([]);
+  });
+
   it('reports overlapping tasks for the same assignee', () => {
     const assessment = assessPlan({
       title: 'Overload',

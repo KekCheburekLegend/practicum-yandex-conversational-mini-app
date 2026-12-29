@@ -116,17 +116,15 @@ class ExplorerStore(BaseAppStore):
                 return current_payload, {"export": {"filename": dataset.filename, "payload": current_payload}}
             return current_payload, None
 
+        def build_ui(payload: dict) -> dict:
+            config = Configuration.model_validate(payload.get("configuration") or {})
+            return make_ui_schema(dataset.parsed_dataset, config, payload["aggregates"])
+
         session_row, state_row, result = await self.resolve_confirmation(
             session_id=session.id,
             confirmation_id=confirmation_id,
             approved=approved,
             apply_approved_operation=apply_approved,
+            build_ui=build_ui,
         )
-        if approved and result.get("reset"):
-            state_row.ui_schema = make_ui_schema(
-                dataset.parsed_dataset, Configuration(), state_row.payload["aggregates"]
-            )
-            await self.db.commit()
-            await self.db.refresh(state_row)
-
         return session_row, state_row, result
