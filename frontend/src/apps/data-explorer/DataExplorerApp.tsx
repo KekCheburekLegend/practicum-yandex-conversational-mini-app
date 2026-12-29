@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
+  confirmDataExplorer,
   createDataExplorerSessionFromFile,
   createDataExplorerSessionFromFixture,
+  getDataExplorerAudit,
   getDataExplorerSession,
+  requestDataExplorerAction,
   runtimeHandoff,
   saveDataExplorerConfig,
 } from '../../api';
-import type { DataExplorerSession } from '../../api/types';
+import type {
+  AuditEvent,
+  DataExplorerConfirmation,
+  DataExplorerCriticalAction,
+  DataExplorerSession,
+} from '../../api/types';
 import type { Inspection } from '../../renderer/schema';
 import { SchemaRenderer, type UIAction } from '../../renderer/SchemaRenderer';
 import { ActionsMenu } from '../ActionsMenu';
@@ -43,7 +51,6 @@ const FIXTURES = ['sales.csv', 'sales.json'] as const;
 const PANEL_TITLES: Record<DataExplorerPanel, string> = {
   category: 'Категория',
   'group-by': 'Группировка',
-  formula: 'Вычисляемая колонка',
   'what-if': 'What-If сценарий',
   reset: 'Сбросить настройки',
 };
@@ -155,7 +162,13 @@ function DataExplorerSessionView(props: SessionProps) {
   const [savedVersion, setSavedVersion] = useState(session.state_version);
   /** The one form opened from the tools row (it sits right above the table). */
   const [panel, setPanel] = useState<DataExplorerPanel | null>(null);
-  const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
+  const [pendingConfirmation, setPendingConfirmation] = useState<{
+    id: string;
+    action: DataExplorerCriticalAction;
+  } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [auditOpen, setAuditOpen] = useState(false);
 
   // Errors are scoped to the open form; a new panel starts clean.
   useEffect(() => {
@@ -249,6 +262,136 @@ function DataExplorerSessionView(props: SessionProps) {
     }
   }
 
+  /** Adopts a server view; `resetLocal` also discards the local draft. */
+  function adoptView(view: DataExplorerSession, resetLocal: boolean) {
+    props.onSessionChange(
+      toMiniAppSession('data-explorer', view, props.conversationId),
+    );
+    const nextConfig = configFromPayload(view.state.payload);
+    setSavedVersion(view.state.state_version);
+    setSavedConfig(cloneConfig(nextConfig));
+    if (resetLocal) setConfig(cloneConfig(nextConfig));
+    setActionError(null);
+  }
+
+  async function refreshAudit(sessionId: string) {
+    try {
+      const audit = await getDataExplorerAudit(sessionId);
+      setAuditEvents(audit.events.slice(-6).reverse());
+    } catch {
+      // Audit is supplementary; a failed refresh must not block the explorer.
+    }
+  }
+
+  function downloadExport(confirmation: DataExplorerConfirmation | null | undefined) {
+    const exported = confirmation?.export;
+    const payload = exported?.payload ?? exported ?? confirmation ?? {};
+    const baseName = exported?.filename || filename || 'data';
+    try {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${baseName}.snapshot.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setNotice('Не удалось создать файл экспорта.');
+    }
+  }
+
+  /**
+   * Critical actions (reset and export) are server-gated: the server records a
+   * pending audit event and applies nothing until the user confirms.
+   */
+  async function requestCriticalAction(action: DataExplorerCriticalAction) {
+    if (confirming || saving || handingOff) return;
+    if (action === 'export' && dirty) {
+      setActionError('Сначала сохраните конфигурацию.');
+      return;
+    }
+    setActionError(null);
+    setNotice(null);
+    setConflict(false);
+    setSaveError(null);
+    try {
+      const view = await requestDataExplorerAction(
+        session.session_id,
+        savedVersion,
+        action,
+      );
+      if (view.confirmation?.id) {
+        setPendingConfirmation({ id: view.confirmation.id, action });
+        return;
+      }
+      // Defensive fallback for a server that applies the action directly.
+      adoptView(view, action === 'reset_configuration');
+      if (action === 'export') downloadExport(view.confirmation);
+      setNotice(
+        action === 'reset_configuration'
+          ? `Настройки сброшены: версия ${view.state.state_version}.`
+          : 'Снимок данных экспортирован.',
+      );
+    } catch (error) {
+      if (isVersionConflict(error)) {
+        setConflict(true);
+        setSaveError(
+          'Конфликт версий: сессия уже изменена. Загрузите актуальную версию — '
+          + 'несохранённые локальные изменения будут потеряны.',
+        );
+      } else {
+        setActionError(describeError(error));
+      }
+    }
+  }
+
+  async function decideCriticalAction(decision: 'approve' | 'reject') {
+    if (!pendingConfirmation || confirming) return;
+    const { id, action } = pendingConfirmation;
+    setConfirming(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const view = await confirmDataExplorer(
+        session.session_id,
+        id,
+        decision,
+        savedVersion,
+      );
+      setPendingConfirmation(null);
+      if (decision === 'approve') {
+        adoptView(view, action === 'reset_configuration');
+        if (action === 'reset_configuration') {
+          setNotice(`Настройки сброшены: версия ${view.state.state_version}.`);
+        } else {
+          downloadExport(view.confirmation);
+          setNotice(`Снимок экспортирован: версия ${view.state.state_version}.`);
+        }
+      } else {
+        adoptView(view, false);
+        setNotice('Действие отклонено.');
+      }
+      void refreshAudit(session.session_id);
+    } catch (error) {
+      if (isVersionConflict(error)) {
+        setPendingConfirmation(null);
+        setConflict(true);
+        setSaveError(
+          'Конфликт версий: сессия уже изменена. Загрузите актуальную версию — '
+          + 'несохранённые локальные изменения будут потеряны.',
+        );
+      } else {
+        setActionError(describeError(error));
+      }
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   async function handleSave() {
     const saved = await persist(true);
     if (saved) setNotice(`Конфигурация сохранена: версия ${saved.state.state_version}.`);
@@ -318,7 +461,11 @@ function DataExplorerSessionView(props: SessionProps) {
     }
     // The toolbar buttons and the form panels share the same handlers.
     if (action.action === 'export') {
-      exportSnapshot();
+      void requestCriticalAction('export');
+      return;
+    }
+    if (action.action === 'reset') {
+      void requestCriticalAction('reset_configuration');
       return;
     }
     if (action.action === 'handoff') {
@@ -341,36 +488,8 @@ function DataExplorerSessionView(props: SessionProps) {
     if (result.notice) setNotice(result.notice);
     // Forms that finish their job close themselves; pickers stay open until
     // the user presses their own submit button.
-    if (action.action === 'add_formula' || action.action === 'apply_what_if' || action.action === 'reset') {
+    if (action.action === 'apply_what_if' || action.action === 'reset') {
       setPanel(null);
-    }
-  }
-
-  function exportSnapshot() {
-    const snapshot = {
-      app_id: 'data-explorer',
-      session_id: session.session_id,
-      state_version: savedVersion,
-      filename,
-      configuration: toApiConfiguration(config),
-      aggregates: view.aggregates,
-      rows: view.table.rows,
-    };
-    try {
-      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
-        type: 'application/json',
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${filename || 'data'}.snapshot.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      setNotice('Снимок данных экспортирован.');
-    } catch {
-      setNotice('Не удалось создать файл экспорта.');
     }
   }
 
@@ -382,7 +501,7 @@ function DataExplorerSessionView(props: SessionProps) {
     if (command.kind === 'save') {
       void handleSave();
     } else {
-      exportSnapshot();
+      void requestCriticalAction('export');
     }
   }, [props.command]); // handlers read the current session/config render.
 
@@ -441,17 +560,27 @@ function DataExplorerSessionView(props: SessionProps) {
             {
               id: 'export',
               label: 'Экспорт снимка',
-              hint: dirty ? 'Сначала сохраните конфигурацию' : 'Скачать JSON с текущими данными',
+              hint: dirty
+                ? 'Сначала сохраните конфигурацию'
+                : 'Скачать JSON с текущими данными (с подтверждением)',
               disabled: dirty,
-              onSelect: () => setExportConfirmOpen(true),
+              onSelect: () => void requestCriticalAction('export'),
             },
             {
               id: 'reset',
               label: 'Сбросить настройки',
-              hint: 'Вернуть фильтры, группировку и what-if к исходным',
+              hint: 'Вернуть фильтры, группировку и what-if к исходным (с подтверждением)',
               danger: true,
-              onSelect: () => setPanel('reset'),
+              onSelect: () => void requestCriticalAction('reset_configuration'),
             },
+            ...(auditEvents.length > 0
+              ? [{
+                id: 'audit',
+                label: `Аудит · ${auditEvents.length}`,
+                hint: 'Журнал подтверждений сессии',
+                onSelect: () => setAuditOpen(true),
+              }]
+              : []),
           ]}
         />
       </div>
@@ -478,23 +607,7 @@ function DataExplorerSessionView(props: SessionProps) {
               Группировка: {config.group_by ?? 'нет'}
             </button>
           </span>
-          <span className={styles.toolGroup}>
-            <span className={styles.toolGroupLabel}>Колонки</span>
-            <button
-              type="button"
-              className={styles.toolButton}
-              aria-expanded={panel === 'formula'}
-              onClick={() => setPanel((value) => (value === 'formula' ? null : 'formula'))}
-            >
-              + Вычисляемая
-            </button>
-          </span>
         </div>
-        {(config.formulas ?? []).length > 0 && (
-          <span className={styles.savedHint}>
-            Свои колонки: {(config.formulas ?? []).map((item) => item.name).join(', ')}
-          </span>
-        )}
       </div>
 
       {panelSchema && panel && (
@@ -515,17 +628,23 @@ function DataExplorerSessionView(props: SessionProps) {
         </FormModal>
       )}
 
-      {exportConfirmOpen && (
+      {pendingConfirmation && (
         <FormModal
           open
           eyebrow="Confirmation Gate"
-          title="Экспортировать снимок?"
-          onClose={() => setExportConfirmOpen(false)}
+          title={pendingConfirmation.action === 'reset_configuration'
+            ? 'Сбросить настройки?'
+            : 'Экспортировать снимок?'}
+          busy={confirming}
+          onClose={() => {
+            if (!confirming) setPendingConfirmation(null);
+          }}
           footer={
             <>
               <button
                 type="button"
-                onClick={() => setExportConfirmOpen(false)}
+                onClick={() => void decideCriticalAction('reject')}
+                disabled={confirming}
                 data-autofocus
               >
                 Отклонить
@@ -534,20 +653,35 @@ function DataExplorerSessionView(props: SessionProps) {
                 type="button"
                 className={styles.primary}
                 data-variant="primary"
-                onClick={() => {
-                  setExportConfirmOpen(false);
-                  exportSnapshot();
-                }}
+                disabled={confirming}
+                onClick={() => void decideCriticalAction('approve')}
               >
-                Экспортировать
+                {pendingConfirmation.action === 'reset_configuration'
+                  ? 'Сбросить'
+                  : 'Экспортировать'}
               </button>
             </>
           }
         >
           <p>
-            Будет скачан JSON с текущими агрегатами и строками. Исходные данные
-            и сохранённая конфигурация не изменятся.
+            {pendingConfirmation.action === 'reset_configuration'
+              ? 'Фильтры, группировка и what-if будут сброшены к исходным. '
+                + 'Исходные данные не изменятся, но версия состояния увеличится.'
+              : 'Будет скачан JSON с сохранённой конфигурацией и строками. '
+                + 'Исходные данные и сохранённая конфигурация не изменятся.'}
           </p>
+        </FormModal>
+      )}
+
+      {auditOpen && auditEvents.length > 0 && (
+        <FormModal
+          open
+          eyebrow="Audit"
+          title="Аудит подтверждений"
+          size="wide"
+          onClose={() => setAuditOpen(false)}
+        >
+          <pre className={styles.json}>{JSON.stringify(auditEvents, null, 2)}</pre>
         </FormModal>
       )}
 

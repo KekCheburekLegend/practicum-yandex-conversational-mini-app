@@ -376,7 +376,21 @@ export interface DataExplorerData {
   [key: string]: unknown;
 }
 
-export type DataExplorerSession = SessionResponse<StateEnvelope<DataExplorerPayload>> & {
+export interface DataExplorerConfirmation extends Confirmation {
+  id: string;
+  status?: 'pending' | 'executed' | 'rejected' | 'stale';
+  expected_version?: number;
+  operation?: { action?: string; [key: string]: unknown };
+  reset?: boolean;
+  export?: { filename?: string; payload?: unknown };
+}
+
+export type DataExplorerCriticalAction = 'reset_configuration' | 'export';
+
+export type DataExplorerSession = SessionResponse<
+  StateEnvelope<DataExplorerPayload>,
+  DataExplorerConfirmation
+> & {
   data: DataExplorerData;
 };
 

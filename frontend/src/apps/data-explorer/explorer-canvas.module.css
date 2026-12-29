@@ -218,6 +218,7 @@
 .chartPanel {
   display: grid;
   gap: 8px;
+  min-width: 0;
   padding: 9px 10px;
   border: 1px solid var(--border, #24282a);
   border-radius: 5px;
@@ -232,7 +233,7 @@
 }
 .bars li {
   display: grid;
-  grid-template-columns: minmax(90px, 160px) minmax(120px, 1fr) auto;
+  grid-template-columns: minmax(72px, 34%) minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
 }
@@ -271,9 +272,21 @@
 
 .dashboard {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 8px;
-  align-items: start;
+  align-items: stretch;
+}
+
+/* Chart layout: every card fills its row, so the panels line up instead of
+   leaving ragged half-empty cells when a card is shorter. */
+.canvas[data-mode='chart'] .dashboard {
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+}
+
+.canvas[data-mode='chart'] .chartPanel {
+  min-width: 0;
+  grid-template-rows: auto 1fr;
+  align-content: start;
 }
 
 /* 100% stacked bar + legend for group shares. */
@@ -324,23 +337,30 @@
   font-size: 9px;
 }
 
-/* Vertical histogram. */
+/* Vertical histogram: the plot row takes the remaining height, so percentage
+   bar heights are relative to the plot only and the labels never get pushed out. */
 .histogram {
   display: flex;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 4px;
-  height: 110px;
-  padding-top: 4px;
+  height: 140px;
+  padding-top: 2px;
 }
 .histColumn {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  justify-items: center;
   gap: 2px;
-  height: 100%;
+  flex: 1 1 0;
   min-width: 0;
+}
+.histPlot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  border-bottom: 1px solid var(--border, #24282a);
 }
 .histBar {
   width: 100%;
@@ -352,13 +372,16 @@
   color: var(--text, #e6e8ea);
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 8px;
+  line-height: 1;
 }
 .histRange {
-  max-width: 100%;
+  width: 100%;
   overflow: hidden;
   color: var(--faint, #5d646a);
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 7px;
+  line-height: 1.2;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -373,7 +396,7 @@
 }
 .compareList li {
   display: grid;
-  grid-template-columns: minmax(80px, 130px) minmax(120px, 1fr) auto;
+  grid-template-columns: minmax(64px, 30%) minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
 }

@@ -189,8 +189,8 @@ function serializeConfig(config: DataExplorerConfig): string {
           value: config.what_if.value,
         }
       : null,
-    // Formulas are local-only; they still count as unsaved changes.
-    formulas: (config.formulas ?? []),
+    // Formulas are local-only helpers and never part of the saved state, so
+    // they must not make the configuration look dirty.
   });
 }
 
@@ -398,8 +398,6 @@ export function applyConfigAction(
     case 'what_if_column':
       // The what-if form applies the column and multiplier together on submit.
       return { handled: true, config, error: null };
-    case 'reset':
-      return { handled: true, config: emptyConfig(), error: null };
     case 'add_formula': {
       const text = typeof payload.formula === 'string' ? payload.formula.trim() : '';
       if (!text) return actionError(config, 'Введите формулу, например «total = price * qty».');
@@ -533,35 +531,11 @@ function filterForm(profile: ColumnProfile): Node {
   };
 }
 
-function formulaForm(config: DataExplorerConfig): Node {
-  const nodes: Node[] = [
-    textNode(
-      'Колонка вычисляется по строке: «выручка = цена * количество». '
-      + 'Доступны + − * / ^ и скобки; sum()/avg() принимаются как обычная колонка.',
-    ),
-  ];
-  if ((config.formulas ?? []).length > 0) {
-    nodes.push(textNode(
-      `Свои колонки: ${(config.formulas ?? []).map((formula) => formula.name).join(', ')}.`,
-    ));
-  }
-  nodes.push({
-    component_type: 'input',
-    props: {
-      label: 'Формула',
-      name: 'formula',
-      type: 'text',
-      placeholder: 'total = price * qty',
-    },
-  });
-  return { component_type: 'form', props: { label: 'Новая колонка', action: 'add_formula' }, nodes };
-}
-
 function exportForm(dirty: boolean): Node {
   return form('Экспорт и итог', 'export', [
     textNode(dirty
       ? 'Есть несохранённые изменения: сначала нажмите «Сохранить конфигурацию».'
-      : 'Копирует сохранённую конфигурацию и видимые строки в буфер обмена.'),
+      : 'Скачивает снимок сохранённой конфигурации и видимых строк после подтверждения.'),
   ]);
 }
 
@@ -613,7 +587,7 @@ function resetForm(): Node {
  * picker sits with the filter line, the formula form under the table it
  * extends. Each builder returns just that one form.
  */
-export type DataExplorerPanel = 'category' | 'group-by' | 'formula' | 'what-if' | 'reset';
+export type DataExplorerPanel = 'category' | 'group-by' | 'what-if' | 'reset';
 
 /** The current category / grouping, so a panel opens showing what is applied. */
 function currentCategory(config: DataExplorerConfig): string | undefined {
@@ -655,8 +629,6 @@ export function buildDataExplorerPanel(
           },
         },
       ]);
-    case 'formula':
-      return formulaForm(config);
     case 'what-if':
       return whatIfForm(config, profile);
     case 'reset':
@@ -690,7 +662,6 @@ export function buildDataExplorerSchema(
 
   if (input.showFilters) {
     nodes.push(filterForm(profile));
-    if (profile.numericColumns.length > 0) nodes.push(formulaForm(input.config));
   }
   if (profile.numericColumns.length > 0) nodes.push(whatIfForm(input.config, profile));
   nodes.push(exportForm(input.dirty === true), handoffForm());

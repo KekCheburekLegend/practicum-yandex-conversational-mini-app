@@ -41,9 +41,12 @@ class BaseAppStore:
             ui_schema: dict[str, Any] | None = None,
     ) -> tuple[AppSession, StateVersion]:
         c_res = await self.db.execute(select(Conversation).where(Conversation.id == conversation_id))
-        if c_res.scalar_one_or_none() is None:
+        conversation = c_res.scalar_one_or_none()
+        if conversation is None:
             self.db.add(Conversation(id=conversation_id, user_id=user_id, title=title or self.app_id))
             await self.db.flush()
+        elif conversation.user_id != user_id:
+            raise StoreNotFound("Conversation not found")
 
         session_row = AppSession(
             id=str(uuid4()),

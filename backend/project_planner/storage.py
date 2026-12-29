@@ -77,7 +77,7 @@ class PlanStore(BaseAppStore):
                 updated = apply_operation(Plan.model_validate(current_payload), op)
                 return updated.model_dump(mode="json")
             except ValidationError as exc:
-                raise InvalidAction(exc.errors(include_input=False, include_url=False)["msg"]) from exc
+                raise InvalidAction(exc.errors(include_input=False, include_url=False)[0]["msg"]) from exc
 
         session_row, state_row, confirmation = await self.commit_action(
             session_id=session_id,
@@ -93,13 +93,7 @@ class PlanStore(BaseAppStore):
         def apply_approved(current_payload: dict[str, Any], op_args: dict[str, Any]):
             op = operation_adapter.validate_python(op_args)
             if op.action == "export":
-                env = StateEnvelope(
-                    session_id=session_id,
-                    state_version=1,
-                    payload=Plan.model_validate(current_payload),
-                    updated_at=datetime.now(UTC),
-                )
-                return current_payload, {"export": env.model_dump(mode="json")}
+                return current_payload, None
             updated = apply_operation(Plan.model_validate(current_payload), op)
             return updated.model_dump(mode="json"), None
 
@@ -109,6 +103,13 @@ class PlanStore(BaseAppStore):
             approved=(request.decision == "approve"),
             apply_approved_operation=apply_approved,
         )
+        if (
+            result.get("status") == "executed"
+            and result.get("operation", {}).get("action") == "export"
+        ):
+            # Export does not advance the version, so the envelope must describe
+            # the actual state that was exported (not a fresh v1 snapshot).
+            result["export"] = self._to_envelope(session_row, state_row).model_dump(mode="json")
         return self._to_envelope(session_row, state_row), result
 
     async def audit(self, session_id: str) -> list[dict]:

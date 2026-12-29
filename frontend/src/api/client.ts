@@ -16,6 +16,7 @@ import type {
   ConversationSessionSummary,
   ConversationSummary,
   DataExplorerConfiguration,
+  DataExplorerCriticalAction,
   DataExplorerFixture,
   DataExplorerPayload,
   DataExplorerSession,
@@ -331,6 +332,25 @@ export function saveDataExplorerConfig(
 }
 
 /**
+ * Requests a critical Data Explorer action. The backend answers `202` with the
+ * unchanged view plus a pending `confirmation`; the action is applied only
+ * after approval via `confirmDataExplorer`.
+ */
+export function requestDataExplorerAction(
+  id: string,
+  expectedVersion: number,
+  action: DataExplorerCriticalAction,
+): Promise<DataExplorerSession> {
+  return request<DataExplorerSession>(
+    `${DATA_EXPLORER_PATH}/${encodeURIComponent(id)}/actions`,
+    {
+      method: 'POST',
+      body: { expected_version: expectedVersion, action },
+    },
+  );
+}
+
+/**
  * Подтверждает или отклоняет критическое действие Data Explorer (сброс
  * конфигурации или экспорт). Эндпоинт требует и `decision`, и `expected_version`.
  */
@@ -346,6 +366,12 @@ export function confirmDataExplorer(
       method: 'POST',
       body: { decision, expected_version: expectedVersion },
     },
+  );
+}
+
+export function getDataExplorerAudit(id: string): Promise<AuditResponse> {
+  return request<AuditResponse>(
+    `${DATA_EXPLORER_PATH}/${encodeURIComponent(id)}/audit`,
   );
 }
 
