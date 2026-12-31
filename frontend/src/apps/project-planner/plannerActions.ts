@@ -37,6 +37,7 @@ export const PROJECT_PLANNER_FIXTURES = [
 export const CRITICAL_PLANNER_ACTIONS = [
   'delete_task',
   'bulk_shift_durations',
+  'export',
 ] as const;
 
 const CRITICAL_ACTION_SET: ReadonlySet<string> = new Set(CRITICAL_PLANNER_ACTIONS);

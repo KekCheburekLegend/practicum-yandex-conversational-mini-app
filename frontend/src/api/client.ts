@@ -16,9 +16,15 @@ import type {
   ConversationSessionSummary,
   ConversationSummary,
   DataExplorerConfiguration,
+  DataExplorerCriticalAction,
   DataExplorerFixture,
   DataExplorerPayload,
   DataExplorerSession,
+  LlmConnection,
+  LlmConnectionInput,
+  LlmConnectionTestInput,
+  LlmConnectionTestResult,
+  LlmConnectionsResponse,
   PlannerOperation,
   ProjectPlannerHandoff,
   ProjectPlannerLaunchInput,
@@ -326,6 +332,25 @@ export function saveDataExplorerConfig(
 }
 
 /**
+ * Requests a critical Data Explorer action. The backend answers `202` with the
+ * unchanged view plus a pending `confirmation`; the action is applied only
+ * after approval via `confirmDataExplorer`.
+ */
+export function requestDataExplorerAction(
+  id: string,
+  expectedVersion: number,
+  action: DataExplorerCriticalAction,
+): Promise<DataExplorerSession> {
+  return request<DataExplorerSession>(
+    `${DATA_EXPLORER_PATH}/${encodeURIComponent(id)}/actions`,
+    {
+      method: 'POST',
+      body: { expected_version: expectedVersion, action },
+    },
+  );
+}
+
+/**
  * Подтверждает или отклоняет критическое действие Data Explorer (сброс
  * конфигурации или экспорт). Эндпоинт требует и `decision`, и `expected_version`.
  */
@@ -341,6 +366,12 @@ export function confirmDataExplorer(
       method: 'POST',
       body: { decision, expected_version: expectedVersion },
     },
+  );
+}
+
+export function getDataExplorerAudit(id: string): Promise<AuditResponse> {
+  return request<AuditResponse>(
+    `${DATA_EXPLORER_PATH}/${encodeURIComponent(id)}/audit`,
   );
 }
 
@@ -595,6 +626,59 @@ export function getAgentsStatus(appId?: AppId): Promise<AgentsStatus> {
  */
 export function collaborateWithAgent(input: CollaborateRequest): Promise<CollaborateResponse> {
   return request<CollaborateResponse>('/api/v1/agents/collaborate', {
+    method: 'POST',
+    body: { ...input },
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* User LLM connections                                                       */
+/* -------------------------------------------------------------------------- */
+
+/** Lists the user's own LLM providers, the active choice and the studio model. */
+export function getLlmConnections(): Promise<LlmConnectionsResponse> {
+  return request<LlmConnectionsResponse>('/api/v1/llm/connections');
+}
+
+export function createLlmConnection(input: LlmConnectionInput): Promise<LlmConnection> {
+  return request<LlmConnection>('/api/v1/llm/connections', {
+    method: 'POST',
+    body: { ...input },
+  });
+}
+
+/** Empty `api_key` keeps the stored key untouched on the backend. */
+export function updateLlmConnection(
+  connectionId: string,
+  input: Partial<LlmConnectionInput>,
+): Promise<LlmConnection> {
+  return request<LlmConnection>(`/api/v1/llm/connections/${encodeURIComponent(connectionId)}`, {
+    method: 'PATCH',
+    body: { ...input },
+  });
+}
+
+export function deleteLlmConnection(connectionId: string): Promise<void> {
+  return request<void>(`/api/v1/llm/connections/${encodeURIComponent(connectionId)}`, {
+    method: 'DELETE',
+  });
+}
+
+/** `null` switches back to the studio model from server env. */
+export function setActiveLlmConnection(
+  connectionId: string | null,
+): Promise<{ active_connection_id: string | null }> {
+  return request<{ active_connection_id: string | null }>('/api/v1/llm/preferences', {
+    method: 'PUT',
+    body: { connection_id: connectionId },
+  });
+}
+
+/** Probes a saved connection or unsaved form values before the user picks it. */
+export function testLlmConnection(
+  input: LlmConnectionTestInput,
+): Promise<LlmConnectionTestResult> {
+  return request<LlmConnectionTestResult>('/api/v1/llm/connections/test', {
     method: 'POST',
     body: { ...input },
   });

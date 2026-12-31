@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.agents import router as agents_router
 from api.auth import router as auth_router
+from api.llm import router as llm_router
 from core.base_storage import StoreConflict, StoreNotFound
 from core.database import AsyncSessionLocal, app_engine, get_db, heavy_engine
 from core.intent import (
@@ -49,6 +50,7 @@ from runtime.conversations import router as conversations_router
 from services.agent_hub import OptionalAgentHub
 from services.agent_summary import collaboration_summary
 from services.ai_client import AIError, AIService, AIServiceDep
+from services.llm_connections import close_connection_services, resolve_ai_service
 
 
 @asynccontextmanager
@@ -68,6 +70,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         # 3. Корректное закрытие ИИ-клиентов и обоих пулов БД.
+        await close_connection_services()
         await app.state.agent_hub.aclose()
         await ai_service.aclose()
         await app_engine.dispose()
@@ -494,7 +497,13 @@ async def general_chat_answer(
     messages.append({"role": "user", "content": content})
     try:
         completion = await ai_service.complete(messages, tool_choice=None)
-    except AIError:
+    except AIError as exc:
+        connection_name = getattr(ai_service.config, "connection_name", None)
+        if connection_name:
+            return (
+                f"Модель «{connection_name}» недоступна: {exc} "
+                "Вернитесь на «Модель студии» в настройках → «Модели ИИ»."
+            )
         return CHAT_FALLBACK
     text = (completion.content or "").strip()
     return text or CHAT_FALLBACK
@@ -518,6 +527,10 @@ async def route_chat_message(
 ):
     if payload.manual_app_id and payload.manual_app_id not in LAUNCH_ENDPOINTS:
         raise HTTPException(status_code=422, detail=f"Неизвестный manual_app_id: '{payload.manual_app_id}'")
+
+    # Пользователь мог выбрать своего LLM-провайдера в настройках; без выбора
+    # возвращается серверный AIService (поведение как раньше).
+    ai_service = await resolve_ai_service(current_user, ai_service, AsyncSessionLocal) or ai_service
 
     t0 = time.perf_counter()
     outcome = await asyncio.to_thread(
@@ -1070,6 +1083,7 @@ async def get_inspect_trace(
 
 
 app.include_router(auth_router)
+app.include_router(llm_router)
 app.include_router(agents_router)
 app.include_router(registry_router)
 app.include_router(runtime_router)

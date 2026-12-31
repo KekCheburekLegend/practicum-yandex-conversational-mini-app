@@ -337,6 +337,25 @@ export function assessPlan(plan: PlannerPlan): PlannerAssessment {
     });
   }
 
+  // Conflict: a task misses its own deadline.
+  for (const taskId of topoOrder) {
+    const task = tasksMap.get(taskId) as PlannerTask;
+    if (task.deadline_day === undefined) continue;
+    const endDay = ef.get(taskId) as number;
+    if (endDay > task.deadline_day) {
+      const overrun = endDay - task.deadline_day;
+      conflicts.push({
+        id: `conflict-task-deadline-${taskId}`,
+        type: 'deadline_overrun',
+        severity: 'critical',
+        task_ids: [taskId],
+        message:
+          `Задача '${task.title}' завершается в день ${endDay}, ` +
+          `позже личного дедлайна ${task.deadline_day} дн. (просрочка ${overrun} дн.)`,
+      });
+    }
+  }
+
   // Conflict: same assignee is busy with overlapping tasks.
   const byAssignee = new Map<string, string[]>();
   for (const taskId of topoOrder) {

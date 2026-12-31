@@ -4,10 +4,12 @@ from models.tables import (
     AuditEvent,
     Conversation,
     Dataset,
+    LlmConnection,
     Message,
     RouteTrace,
     StateVersion,
     User,
+    UserLlmPreference,
 )
 
 __all__ = [
@@ -16,8 +18,10 @@ __all__ = [
     "AuditEvent",
     "Conversation",
     "Dataset",
+    "LlmConnection",
     "Message",
     "RouteTrace",
     "StateVersion",
     "User",
+    "UserLlmPreference",
 ]

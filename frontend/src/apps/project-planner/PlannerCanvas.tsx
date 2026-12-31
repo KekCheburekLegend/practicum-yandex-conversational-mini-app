@@ -48,8 +48,6 @@ type Props = {
     focusedLinkId: string | null;
   };
   onLinkPanel?: (panel: 'add' | 'edit' | 'remove', linkId: string | null) => void;
-  /** Shown when a link form is open in the timeline view, which has no graph to host it. */
-  fallbackPanel?: ReactNode;
 };
 
 const GRAPH_X_SNAP = 18;
@@ -451,12 +449,6 @@ function Timeline({
             : 'не рассчитан (возможен цикл)'}
         </p>
       </footer>
-
-      {linkPanel && (
-        <div className={styles.inlinePanel} data-panel={`link-${linkPanel.panel}`}>
-          {linkPanel.node}
-        </div>
-      )}
     </section>
   );
 }

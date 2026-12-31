@@ -10,6 +10,7 @@ import {
   createProjectPlannerSession,
   createResearchBoardSession,
   getConversationHistory,
+  getDataExplorerAudit,
   getDataExplorerSession,
   getInspect,
   getProjectPlannerAudit,
@@ -22,6 +23,7 @@ import {
   listConversations,
   me,
   projectPlannerAction,
+  requestDataExplorerAction,
   researchBoardAction,
   routeMessage,
   runtimeHandoff,
@@ -348,6 +350,27 @@ describe('data explorer', () => {
 
     expect(lastCall().url).toBe(
       `${API_BASE_URL}/api/data-explorer/sessions/sess-1/handoff?version=4`,
+    );
+  });
+
+  it('requests a critical action and reads the audit trail', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ confirmation: { id: '1' } }, 202));
+
+    await requestDataExplorerAction('sess 1', 3, 'reset_configuration');
+
+    const { url, init } = lastCall();
+    expect(url).toBe(`${API_BASE_URL}/api/data-explorer/sessions/sess%201/actions`);
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('content-type')).toBe('application/json');
+    expect(JSON.parse(String(init.body))).toEqual({
+      expected_version: 3,
+      action: 'reset_configuration',
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ events: [] }));
+    await getDataExplorerAudit('sess 1');
+    expect(lastCall().url).toBe(
+      `${API_BASE_URL}/api/data-explorer/sessions/sess%201/audit`,
     );
   });
 });

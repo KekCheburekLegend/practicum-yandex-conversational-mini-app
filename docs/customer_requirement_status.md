@@ -16,7 +16,7 @@
 | Manifest: intents, input/output schema, actions, версия | Готово | `manifests/`, `backend/registry` |
 | ≥ 8 UI-примитивов renderer | Готово | `frontend/src/renderer/schema.ts`: text, card, table, chart, filter, input, form, timeline, graph, source-link |
 | State handoff «чат → mini-app → чат» с версией | Готово | `backend/runtime`, `frontend/src/apps/MiniAppScaffold.tsx`, `tests/test_runtime_handoff.py` |
-| Confirmation gate перед удалением, массовым изменением, экспортом | Готово | Research Board и Planner: серверный gate; Data Explorer: диалог подтверждения экспорта |
+| Confirmation gate перед удалением, массовым изменением, экспортом | Готово | Research Board, Planner и Data Explorer: серверный confirmation gate с audit trail (`POST /sessions/{id}/actions`, `/confirmations/{id}`) |
 | Inspect-панель: route, tool args, schema validation, результат | Готово | `InspectorDrawer` в `frontend/src/App.tsx`, `onInspect` во всех приложениях |
 | Offline fixtures для трёх приложений | Готово | `fixtures/data-explorer`, `fixtures/project-planner`, `fixtures/research-board` |
 
@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | Research Board | Готово | Claims/sources/evidence/links, derived status, конфликты, фильтры, формы в модальных окнах, экспорт и handoff |
 | Project Planner | Готово | Timeline и dependency graph, перетаскивание, критический путь, 3 размеченных конфликта, confirmation gate, audit, handoff |
-| Data Explorer | Готово | CSV/JSON, фильтры, группировка, вычисляемые колонки, what-if, графики, экспорт с подтверждением, handoff |
+| Data Explorer | Готово | CSV/JSON, фильтры, группировка, what-if, графики, серверные экспорт и сброс с подтверждением и аудитом, handoff |
 
 Stretch-приложения Decision Matrix и Learning Map удалены из репозитория
 вместе с платформенной заготовкой `/prepared`. Платформа расширяется без
@@ -45,7 +45,7 @@ Stretch-приложения Decision Matrix и Learning Map удалены из
 | Planner пересчитывает ≥ 3 размеченных конфликта | Готово | `deadline-conflict`, `cycle-conflict`, `overlap-conflict` + `.expected.json`, `docs/project-planner-fixtures.md` |
 | Data Explorer воспроизводимо применяет фильтр и what-if | Готово | `tests/test_data_explorer.py`, `frontend/src/apps/data-explorer/schema.test.ts` |
 | Research Board выявляет утверждение без evidence | Готово | `assessBoard`, фильтр «Без источников», `tests/test_research_board.py` |
-| Подтверждение и audit trail для критических операций | Готово | Planner audit API/UI; Research Board confirmation; Data Explorer confirmation экспорта |
+| Подтверждение и audit trail для критических операций | Готово | Planner audit API/UI; Research Board confirmation; Data Explorer confirmation gate и audit API/UI для export/reset |
 | Evaluator: routing, schema, state round-trip, 6 сценариев | Готово, добавлен в CI | `scripts/evaluate.py`, `.github/workflows/ci.yml` |
 | Явный дисклеймер про ChatGPT/OpenAI | Готово | `README.md`, экран приложения |
 

@@ -314,16 +314,12 @@ export function ProjectPlannerApp(props: MiniAppProps) {
   }
 
   function commitView(view: ProjectPlannerSession, resetPlan: boolean): MiniAppSession {
-    // The response echoes the plan from before this operation was applied, so
-    // the view's state is rewritten to the plan the canvas just previewed. The
-    // screen and the session ref therefore always describe the same state, and
-    // the next request in a queue sends the matching version.
+    // The server response is the source of truth: adopt its payload, version
+    // and confirmation as-is so the screen and the session ref always match
+    // the stored state (including rejected or stale confirmations).
     const nextSession = toMiniAppSession(
       'project-planner',
-      {
-        ...view,
-        state: { ...view.state, payload: planLive.current as unknown as typeof view.state.payload },
-      },
+      view,
       props.conversationId,
     );
     commitSession(nextSession, resetPlan);
@@ -769,8 +765,9 @@ export function ProjectPlannerApp(props: MiniAppProps) {
     const command = props.command;
     if (!command || command.id === lastCommandId.current) return;
     lastCommandId.current = command.id;
-    // Export is a plain button now: the server answers without a confirmation
-    // dialog, so the command runs exactly like the form button.
+    // Export goes through the server confirmation gate like any other critical
+    // action: the user sees the pending confirmation before the snapshot is
+    // returned, so the command runs the normal action pipeline.
     void handleAction({ app_id: 'project-planner', action: 'export', payload: {} });
   }, [props.command]); // handleAction is intentionally read from the current render.
 

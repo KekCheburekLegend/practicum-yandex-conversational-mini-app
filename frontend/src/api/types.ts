@@ -376,7 +376,21 @@ export interface DataExplorerData {
   [key: string]: unknown;
 }
 
-export type DataExplorerSession = SessionResponse<StateEnvelope<DataExplorerPayload>> & {
+export interface DataExplorerConfirmation extends Confirmation {
+  id: string;
+  status?: 'pending' | 'executed' | 'rejected' | 'stale';
+  expected_version?: number;
+  operation?: { action?: string; [key: string]: unknown };
+  reset?: boolean;
+  export?: { filename?: string; payload?: unknown };
+}
+
+export type DataExplorerCriticalAction = 'reset_configuration' | 'export';
+
+export type DataExplorerSession = SessionResponse<
+  StateEnvelope<DataExplorerPayload>,
+  DataExplorerConfirmation
+> & {
   data: DataExplorerData;
 };
 
@@ -564,3 +578,62 @@ export interface AppListResponse {
 }
 
 export type ConfirmationDecision = 'approve' | 'reject';
+
+/* -------------------------------------------------------------------------- */
+/* User LLM connections                                                       */
+/* -------------------------------------------------------------------------- */
+
+export interface LlmConnection {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  api_key_masked: string | null;
+  has_api_key: boolean;
+  temperature: number | null;
+  max_tokens: number | null;
+  extra_body: JsonObject | null;
+  is_active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface StudioModelInfo {
+  enabled: boolean;
+  model: string;
+  base_url: string | null;
+}
+
+export interface LlmConnectionsResponse {
+  connections: LlmConnection[];
+  active_connection_id: string | null;
+  studio: StudioModelInfo;
+}
+
+export interface LlmConnectionInput {
+  name: string;
+  base_url: string;
+  model: string;
+  api_key?: string;
+  temperature?: number | null;
+  max_tokens?: number | null;
+  extra_body?: JsonObject | null;
+}
+
+export interface LlmConnectionTestInput {
+  connection_id?: string;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  temperature?: number | null;
+  max_tokens?: number | null;
+  extra_body?: JsonObject | null;
+}
+
+export interface LlmConnectionTestResult {
+  ok: boolean;
+  latency_ms: number;
+  model: string | null;
+  supports_tools: boolean | null;
+  error: string | null;
+}
